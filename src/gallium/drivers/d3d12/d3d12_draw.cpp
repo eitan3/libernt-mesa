@@ -1037,7 +1037,16 @@ d3d12_draw_vbo(struct pipe_context *pctx,
 
    if (!ctx->current_gfx_pso || ctx->state_dirty & D3D12_DIRTY_GFX_PSO) {
       ctx->current_gfx_pso = d3d12_get_gfx_pipeline_state(ctx);
-      assert(ctx->current_gfx_pso);
+      if (!ctx->current_gfx_pso) {
+         if (dinfo->has_user_indices)
+            pipe_resource_reference(&index_buffer, NULL);
+         for (int i = 0; i < ctx->fb.nr_cbufs; ++i) {
+            if (ctx->fb_cbufs[i])
+               d3d12_surface_update_post_draw(pctx, ctx->fb_cbufs[i], conversion_modes[i]);
+         }
+         pipe_resource_reference(&patched_indirect.buffer, NULL);
+         return;
+      }
    }
 
    ctx->cmdlist_dirty |= ctx->state_dirty;
@@ -1359,7 +1368,10 @@ d3d12_launch_grid(struct pipe_context *pctx, const struct pipe_grid_info *info)
 
    if (!ctx->current_compute_pso || ctx->state_dirty & D3D12_DIRTY_COMPUTE_PSO) {
       ctx->current_compute_pso = d3d12_get_compute_pipeline_state(ctx);
-      assert(ctx->current_compute_pso);
+      if (!ctx->current_compute_pso) {
+         pipe_resource_reference(&patched_indirect, nullptr);
+         return;
+      }
    }
 
    ctx->cmdlist_dirty |= ctx->state_dirty;

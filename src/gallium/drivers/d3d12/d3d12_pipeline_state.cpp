@@ -418,7 +418,7 @@ create_gfx_pipeline_state(struct d3d12_context *ctx)
 
       if (FAILED(hr = screen->dev->CreatePipelineState(&pso_stream_desc,
                                                        IID_PPV_ARGS(&ret)))) {
-         std::_Exit(hr);
+         debug_printf("D3D12: CreatePipelineState failed: %08x\n", (unsigned)hr);
          return NULL;
       }
    } 
@@ -426,7 +426,7 @@ create_gfx_pipeline_state(struct d3d12_context *ctx)
       D3D12_GRAPHICS_PIPELINE_STATE_DESC v0desc = pso_desc.GraphicsDescV0();
       if (FAILED(hr = screen->dev->CreateGraphicsPipelineState(&v0desc,
                                                                IID_PPV_ARGS(&ret)))) {
-         std::_Exit(hr);
+         debug_printf("D3D12: CreateGraphicsPipelineState failed: %08x\n", (unsigned)hr);
          return NULL;
       }
    }
