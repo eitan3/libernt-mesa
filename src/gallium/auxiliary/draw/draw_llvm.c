@@ -518,11 +518,13 @@ draw_llvm_create_variant(struct draw_llvm *llvm,
    unsigned char ir_blake3_cache_key[BLAKE3_KEY_LEN];
    struct lp_cached_code cached = { 0 };
    bool needs_caching = false;
-   variant = CALLOC(1, sizeof *variant +
+   variant = MALLOC(sizeof *variant +
                     shader->variant_key_size -
                     sizeof variant->key);
    if (!variant)
       return NULL;
+
+   memset(variant, 0, sizeof(*variant));
 
    variant->shader = shader;
    memcpy(&variant->key, key, shader->variant_key_size);
@@ -2607,11 +2609,13 @@ draw_gs_llvm_create_variant(struct draw_llvm *llvm,
    struct lp_cached_code cached = { 0 };
    bool needs_caching = false;
 
-   variant = CALLOC(1, sizeof *variant +
+   variant = MALLOC(sizeof *variant +
                     shader->variant_key_size -
                     sizeof variant->key);
    if (!variant)
       return NULL;
+
+   memset(variant, 0, sizeof(*variant));
 
    variant->shader = shader;
 
@@ -3334,10 +3338,12 @@ draw_tcs_llvm_create_variant(struct draw_llvm *llvm,
    struct lp_cached_code cached = { 0 };
    bool needs_caching = false;
 
-   variant = CALLOC(1, sizeof *variant +
+   variant = MALLOC(sizeof *variant +
                     shader->variant_key_size - sizeof variant->key);
    if (!variant)
       return NULL;
+
+   memset(variant, 0, sizeof(*variant));
 
    variant->shader = shader;
 
@@ -3927,10 +3933,12 @@ draw_tes_llvm_create_variant(struct draw_llvm *llvm,
    struct lp_cached_code cached = { 0 };
    bool needs_caching = false;
 
-   variant = CALLOC(1, sizeof *variant +
+   variant = MALLOC(sizeof *variant +
                     shader->variant_key_size - sizeof variant->key);
    if (!variant)
       return NULL;
+
+   memset(variant, 0, sizeof(*variant));
 
    variant->shader = shader;
 

@@ -658,6 +658,10 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
    struct pipe_context *pipe = CastPipeContext(hDevice);
    Resource *pResource = CastResource(hResource);
 
+   while (pResource->srvs_head) {
+      DetachSrvFromResource(pResource->srvs_head);
+   }
+
    if (pResource->so_target) {
       pipe_so_target_reference(&pResource->so_target, NULL);
    }

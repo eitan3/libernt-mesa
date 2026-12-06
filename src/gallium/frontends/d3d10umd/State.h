@@ -55,7 +55,6 @@ CastAdapter(D3D10DDI_HADAPTER hAdapter)
 
 struct nir_shader;
 struct UnorderedAccessView;
-struct ShaderResourceView;
 
 struct Shader
 {
@@ -81,6 +80,7 @@ struct Shader
 struct Query;
 struct RasterizerState;
 struct ElementLayout;
+struct ShaderResourceView;
 
 struct Device
 {
@@ -100,8 +100,7 @@ struct Device
    unsigned index_size;
    unsigned ib_offset;
    void *samplers[MESA_SHADER_STAGES][PIPE_MAX_SAMPLERS];
-   struct pipe_sampler_view *sampler_views[MESA_SHADER_STAGES][D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
-   ShaderResourceView *shader_resource_views[MESA_SHADER_STAGES][D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
+   ShaderResourceView *srvs[MESA_SHADER_STAGES][D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
 
    void *empty_fs;
    void *empty_vs;
@@ -224,6 +223,7 @@ struct Resource
    void **maps;
    struct pipe_stream_output_target *so_target;
    float min_lod;
+   ShaderResourceView *srvs_head;
 };
 
 
@@ -436,9 +436,41 @@ struct ShaderResourceView
 {
    struct pipe_sampler_view *handle;
    Resource *resource;
-   struct pipe_sampler_view *min_lod_handle;
-   float min_lod;
+   ShaderResourceView *prev_on_resource;
+   ShaderResourceView *next_on_resource;
+   float applied_min_lod;
 };
+
+
+static inline void
+AttachSrvToResource(ShaderResourceView *pSRView, Resource *pResource)
+{
+   if (!pSRView || !pResource)
+      return;
+   pSRView->resource = pResource;
+   pSRView->prev_on_resource = NULL;
+   pSRView->next_on_resource = pResource->srvs_head;
+   if (pResource->srvs_head)
+      pResource->srvs_head->prev_on_resource = pSRView;
+   pResource->srvs_head = pSRView;
+}
+
+
+static inline void
+DetachSrvFromResource(ShaderResourceView *pSRView)
+{
+   if (!pSRView || !pSRView->resource)
+      return;
+   if (pSRView->prev_on_resource)
+      pSRView->prev_on_resource->next_on_resource = pSRView->next_on_resource;
+   else
+      pSRView->resource->srvs_head = pSRView->next_on_resource;
+   if (pSRView->next_on_resource)
+      pSRView->next_on_resource->prev_on_resource = pSRView->prev_on_resource;
+   pSRView->resource = NULL;
+   pSRView->prev_on_resource = NULL;
+   pSRView->next_on_resource = NULL;
+}
 
 
 static inline ShaderResourceView *

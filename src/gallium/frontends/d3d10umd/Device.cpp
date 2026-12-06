@@ -893,11 +893,8 @@ CreateShaderResourceView11(
          (pRes->MiscFlags & D3D11_DDI_RESOURCE_MISC_BUFFER_STRUCTURED)))) {
       struct pipe_context *pipe = CastPipeContext(hDevice);
       ShaderResourceView *pSRView = CastShaderResourceView(hShaderResourceView);
+      memset(pSRView, 0, sizeof *pSRView);
       struct pipe_resource *resource = pRes->resource;
-      pSRView->handle = NULL;
-      pSRView->resource = pRes;
-      pSRView->min_lod_handle = NULL;
-      pSRView->min_lod = 0.0f;
       if (!resource) {
          SetError(hDevice, E_INVALIDARG);
          return;
@@ -981,19 +978,25 @@ SetResourceMinLOD(
    FLOAT MinLOD)
 {
    Device *pDevice = CastDevice(hDevice);
-   Resource *pResource = CastResource(hResource);
-
-   if (!pResource || pResource->buffer)
+   Resource *pRes = CastResource(hResource);
+   if (!pDevice || !pRes || pRes->buffer)
       return;
 
-   if (!(MinLOD >= 0.0f))
-      MinLOD = 0.0f;
-   if (pResource->min_lod == MinLOD)
+   float clamped = (MinLOD > 0.0f) ? MinLOD : 0.0f;
+   if (pRes->min_lod == clamped)
       return;
 
-   pResource->min_lod = MinLOD;
-   for (unsigned stage = 0; stage < MESA_SHADER_STAGES; ++stage)
-      pDevice->sampler_views_dirty[stage] = true;
+   pRes->min_lod = clamped;
+
+   for (unsigned stage = 0; stage < MESA_SHADER_STAGES; ++stage) {
+      for (unsigned i = 0; i < D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT; ++i) {
+         ShaderResourceView *srv = pDevice->srvs[stage][i];
+         if (srv && srv->resource == pRes) {
+            pDevice->sampler_views_dirty[stage] = true;
+            break;
+         }
+      }
+   }
 }
 
 
