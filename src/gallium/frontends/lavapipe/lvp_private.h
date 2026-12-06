@@ -356,6 +356,9 @@ struct lvp_descriptor_set_layout {
    /* Total size of the descriptor set with room for all array entries */
    uint32_t size;
 
+   /* The binding with the largest number has a variable descriptor count */
+   bool has_variable_count;
+
    /* Shader stages affected by this descriptor set */
    uint32_t shader_stages;
 

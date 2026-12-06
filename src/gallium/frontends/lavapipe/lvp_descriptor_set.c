@@ -149,6 +149,15 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_CreateDescriptorSetLayout(
    set_layout->shader_stages = 0;
    set_layout->size = 0;
 
+   const VkDescriptorSetLayoutBindingFlagsCreateInfo *binding_flags =
+      vk_find_struct_const(pCreateInfo->pNext, DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO);
+   if (binding_flags) {
+      for (uint32_t j = 0; j < binding_flags->bindingCount; j++) {
+         if (binding_flags->pBindingFlags[j] & VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT)
+            set_layout->has_variable_count = true;
+      }
+   }
+
    VkDescriptorSetLayoutBinding *bindings = NULL;
    VkResult result = vk_create_sorted_bindings(pCreateInfo->pBindings,
                                                pCreateInfo->bindingCount,
@@ -360,10 +369,11 @@ get_image_handle_bda(struct lvp_device *device, VkDeviceAddress address, size_t 
    return *handle;
 }
 
-VkResult
-lvp_descriptor_set_create(struct lvp_device *device,
-                          struct lvp_descriptor_set_layout *layout,
-                          struct lvp_descriptor_set **out_set)
+static VkResult
+lvp_descriptor_set_create_variable(struct lvp_device *device,
+                                   struct lvp_descriptor_set_layout *layout,
+                                   uint32_t variable_count,
+                                   struct lvp_descriptor_set **out_set)
 {
    struct lvp_descriptor_set *set = vk_zalloc(&device->vk.alloc /* XXX: Use the pool */,
       sizeof(struct lvp_descriptor_set), 8, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
@@ -376,11 +386,25 @@ lvp_descriptor_set_create(struct lvp_device *device,
    vk_descriptor_set_layout_ref(&layout->vk);
 
    uint64_t bo_size = layout->size;
+   uint64_t uniform_block_size = 0;
 
    for (unsigned i = 0; i < layout->binding_count; i++)
-      bo_size += layout->binding[i].uniform_block_size;
+      uniform_block_size += layout->binding[i].uniform_block_size;
 
-   bo_size = MAX2(bo_size, 64);
+   const struct lvp_descriptor_set_binding_layout *variable_binding = NULL;
+   if (layout->has_variable_count && layout->binding_count) {
+      variable_binding = &layout->binding[layout->binding_count - 1];
+      if (variable_binding->type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+         variable_count = MIN2(variable_count, variable_binding->uniform_block_size);
+         uniform_block_size -= variable_binding->uniform_block_size - variable_count;
+      } else {
+         variable_count = MIN2(variable_count, variable_binding->array_size);
+         if (!uniform_block_size)
+            bo_size = variable_binding->offset + (uint64_t)variable_count * variable_binding->stride;
+      }
+   }
+
+   bo_size = MAX2(bo_size + uniform_block_size, 64);
 
    struct pipe_resource template = {
       .bind = PIPE_BIND_CONSTANT_BUFFER,
@@ -395,9 +419,20 @@ lvp_descriptor_set_create(struct lvp_device *device,
    };
 
    set->bo = device->pscreen->resource_create_unbacked(device->pscreen, &template, &bo_size);
-   set->pmem = device->pscreen->allocate_memory(device->pscreen, bo_size);
+   if (set->bo)
+      set->pmem = device->pscreen->allocate_memory(device->pscreen, bo_size);
+   if (set->pmem)
+      set->map = device->pscreen->map_memory(device->pscreen, set->pmem);
+   if (!set->map) {
+      if (set->pmem)
+         device->pscreen->free_memory(device->pscreen, set->pmem);
+      pipe_resource_reference(&set->bo, NULL);
+      vk_descriptor_set_layout_unref(&device->vk, &layout->vk);
+      vk_object_base_finish(&set->base);
+      vk_free(&device->vk.alloc, set);
+      return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+   }
 
-   set->map = device->pscreen->map_memory(device->pscreen, set->pmem);
    memset(set->map, 0, bo_size);
 
    device->pscreen->resource_bind_backing(device->pscreen, set->bo, set->pmem, 0, 0, 0);
@@ -407,8 +442,9 @@ lvp_descriptor_set_create(struct lvp_device *device,
       if (!bind_layout->immutable_samplers)
          continue;
 
+      uint32_t sampler_count = bind_layout == variable_binding ? variable_count : bind_layout->array_size;
       uint8_t *desc = set->map + bind_layout->offset;
-      for (uint32_t sampler_index = 0; sampler_index < bind_layout->array_size; sampler_index++) {
+      for (uint32_t sampler_index = 0; sampler_index < sampler_count; sampler_index++) {
          for (uint32_t s = 0; s < bind_layout->max_plane_count; s++)  {
             memcpy(desc + sampler_index * bind_layout->stride + s * lvp_get_descriptor_size(bind_layout->type) +
                    lvp_get_sampler_descriptor_offset(bind_layout->type),
@@ -420,6 +456,14 @@ lvp_descriptor_set_create(struct lvp_device *device,
    *out_set = set;
 
    return VK_SUCCESS;
+}
+
+VkResult
+lvp_descriptor_set_create(struct lvp_device *device,
+                          struct lvp_descriptor_set_layout *layout,
+                          struct lvp_descriptor_set **out_set)
+{
+   return lvp_descriptor_set_create_variable(device, layout, UINT32_MAX, out_set);
 }
 
 void
@@ -446,11 +490,18 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateDescriptorSets(
    struct lvp_descriptor_set *set;
    uint32_t i;
 
+   const VkDescriptorSetVariableDescriptorCountAllocateInfo *variable_counts =
+      vk_find_struct_const(pAllocateInfo->pNext, DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO);
+
    for (i = 0; i < pAllocateInfo->descriptorSetCount; i++) {
       VK_FROM_HANDLE(lvp_descriptor_set_layout, layout,
                       pAllocateInfo->pSetLayouts[i]);
 
-      result = lvp_descriptor_set_create(device, layout, &set);
+      uint32_t variable_count = 0;
+      if (variable_counts && variable_counts->descriptorSetCount)
+         variable_count = variable_counts->pDescriptorCounts[i];
+
+      result = lvp_descriptor_set_create_variable(device, layout, variable_count, &set);
       if (result != VK_SUCCESS)
          break;
 
@@ -458,9 +509,12 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateDescriptorSets(
       pDescriptorSets[i] = lvp_descriptor_set_to_handle(set);
    }
 
-   if (result != VK_SUCCESS)
+   if (result != VK_SUCCESS) {
       lvp_FreeDescriptorSets(_device, pAllocateInfo->descriptorPool,
                              i, pDescriptorSets);
+      for (i = 0; i < pAllocateInfo->descriptorSetCount; i++)
+         pDescriptorSets[i] = VK_NULL_HANDLE;
+   }
 
    return result;
 }
