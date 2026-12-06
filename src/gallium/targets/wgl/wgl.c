@@ -281,14 +281,14 @@ wgl_screen_create(HDC hDC)
 #ifdef GALLIUM_CROCUS
       sw_only ? "" : "crocus",
 #endif
+#if defined(GALLIUM_LLVMPIPE)
+      "llvmpipe",
+#endif
 #ifdef GALLIUM_D3D12
       sw_only ? "" : "d3d12",
 #endif
 #ifdef GALLIUM_ZINK
       sw_only ? "" : "zink",
-#endif
-#if defined(GALLIUM_LLVMPIPE)
-      "llvmpipe",
 #endif
    };
 
