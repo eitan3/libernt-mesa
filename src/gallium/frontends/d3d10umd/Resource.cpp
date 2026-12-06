@@ -387,6 +387,20 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
                                                    templat.nr_samples,
                                                    templat.bind);
       }
+      if (templat.format == PIPE_FORMAT_NONE &&
+          (templat.bind & PIPE_BIND_SHADER_IMAGE) &&
+          util_format_is_srgb(FormatTranslate(pCreateResource->Format, false))) {
+         unsigned bind = templat.bind & ~(PIPE_BIND_SHADER_IMAGE | PIPE_BIND_SHADER_BUFFER);
+
+         templat.format = FormatTranslateSupported(screen,
+                                                   pCreateResource->Format,
+                                                   bindDepthStencil,
+                                                   templat.target,
+                                                   templat.nr_samples,
+                                                   bind);
+         if (templat.format != PIPE_FORMAT_NONE)
+            templat.bind = bind;
+      }
       if (templat.format == PIPE_FORMAT_NONE) {
          SetError(hDevice, DXGI_DDI_ERR_UNSUPPORTED);
          return;
