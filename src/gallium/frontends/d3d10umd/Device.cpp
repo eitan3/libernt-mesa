@@ -894,6 +894,10 @@ CreateShaderResourceView11(
       struct pipe_context *pipe = CastPipeContext(hDevice);
       ShaderResourceView *pSRView = CastShaderResourceView(hShaderResourceView);
       struct pipe_resource *resource = pRes->resource;
+      pSRView->handle = NULL;
+      pSRView->resource = pRes;
+      pSRView->min_lod_handle = NULL;
+      pSRView->min_lod = 0.0f;
       if (!resource) {
          SetError(hDevice, E_INVALIDARG);
          return;
@@ -976,9 +980,20 @@ SetResourceMinLOD(
    D3D10DDI_HRESOURCE hResource,
    FLOAT MinLOD)
 {
-   (void)hDevice;
-   (void)hResource;
-   (void)MinLOD;
+   Device *pDevice = CastDevice(hDevice);
+   Resource *pResource = CastResource(hResource);
+
+   if (!pResource || pResource->buffer)
+      return;
+
+   if (!(MinLOD >= 0.0f))
+      MinLOD = 0.0f;
+   if (pResource->min_lod == MinLOD)
+      return;
+
+   pResource->min_lod = MinLOD;
+   for (unsigned stage = 0; stage < MESA_SHADER_STAGES; ++stage)
+      pDevice->sampler_views_dirty[stage] = true;
 }
 
 

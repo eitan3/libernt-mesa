@@ -198,6 +198,43 @@ ResolveRasterizerVariant(Device *pDevice)
 }
 
 
+static struct pipe_sampler_view *
+ResolveShaderResourceView(struct pipe_context *pipe,
+                          ShaderResourceView *pSRView,
+                          struct pipe_sampler_view *view)
+{
+   if (!pSRView || !view || pSRView->handle != view)
+      return view;
+
+   assert(pSRView->resource);
+   if (pSRView->resource->buffer || view->target == PIPE_BUFFER ||
+       view->texture->nr_samples > 1)
+      return view;
+
+   const float min_lod = pSRView->resource->min_lod;
+   assert(min_lod >= 0.0f);
+   assert(view->u.tex.first_level <= view->u.tex.last_level);
+   if (min_lod <= (float)view->u.tex.first_level)
+      return view;
+   if (min_lod > (float)view->u.tex.last_level)
+      return NULL;
+
+   if (!pSRView->min_lod_handle || pSRView->min_lod != min_lod) {
+      struct pipe_sampler_view templ = *view;
+      templ.u.tex.min_lod_clamp = min_lod;
+      if (pSRView->min_lod_handle)
+         pipe->sampler_view_release(pipe, pSRView->min_lod_handle);
+      pSRView->min_lod_handle =
+         pipe->create_sampler_view(pipe, view->texture, &templ);
+      pSRView->min_lod = pSRView->min_lod_handle ? min_lod : 0.0f;
+      if (!pSRView->min_lod_handle)
+         return view;
+   }
+   assert(pSRView->min_lod_handle->u.tex.min_lod_clamp == min_lod);
+   return pSRView->min_lod_handle;
+}
+
+
 static void
 ResolveShaderResources(Device *pDevice, mesa_shader_stage stage,
                        Shader *pShader)
@@ -215,8 +252,12 @@ ResolveShaderResources(Device *pDevice, mesa_shader_stage stage,
       unsigned count = MIN2(pShader->resources.count, max_views);
 
       LOG_UNSUPPORTED(pShader->resources.count > max_views);
-      for (unsigned i = 0; i < count; ++i)
-         views[i] = pDevice->sampler_views[stage][pShader->resources.slots[i]];
+      for (unsigned i = 0; i < count; ++i) {
+         const unsigned slot = pShader->resources.slots[i];
+         views[i] = ResolveShaderResourceView(pipe,
+                                              pDevice->shader_resource_views[stage][slot],
+                                              pDevice->sampler_views[stage][slot]);
+      }
    }
 
    pipe->set_sampler_views(pipe, stage, 0, max_views, 0, views);

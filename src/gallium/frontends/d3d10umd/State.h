@@ -55,6 +55,7 @@ CastAdapter(D3D10DDI_HADAPTER hAdapter)
 
 struct nir_shader;
 struct UnorderedAccessView;
+struct ShaderResourceView;
 
 struct Shader
 {
@@ -100,6 +101,7 @@ struct Device
    unsigned ib_offset;
    void *samplers[MESA_SHADER_STAGES][PIPE_MAX_SAMPLERS];
    struct pipe_sampler_view *sampler_views[MESA_SHADER_STAGES][D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
+   ShaderResourceView *shader_resource_views[MESA_SHADER_STAGES][D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
 
    void *empty_fs;
    void *empty_vs;
@@ -221,6 +223,7 @@ struct Resource
    struct pipe_transfer **transfers;
    void **maps;
    struct pipe_stream_output_target *so_target;
+   float min_lod;
 };
 
 
@@ -432,6 +435,9 @@ CastPipeSamplerState(D3D10DDI_HSAMPLER hSampler)
 struct ShaderResourceView
 {
    struct pipe_sampler_view *handle;
+   Resource *resource;
+   struct pipe_sampler_view *min_lod_handle;
+   float min_lod;
 };
 
 

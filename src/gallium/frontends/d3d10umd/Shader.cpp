@@ -267,9 +267,13 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
    assert(Offset + NumViews <= D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT);
 
    struct pipe_sampler_view **sampler_views = pDevice->sampler_views[shader_type];
+   ShaderResourceView **shader_resource_views =
+         pDevice->shader_resource_views[shader_type];
    for (UINT i = 0; i < NumViews; i++) {
       sampler_views[Offset + i] =
             CastPipeShaderResourceView(phShaderResourceViews[i]);
+      shader_resource_views[Offset + i] =
+            CastShaderResourceView(phShaderResourceViews[i]);
    }
 
    if (max_views)
@@ -1400,6 +1404,11 @@ CreateShaderResourceView(
    struct pipe_resource *resource;
    enum pipe_format format;
 
+   pSRView->handle = NULL;
+   pSRView->resource = CastResource(pCreateSRView->hDrvResource);
+   pSRView->min_lod_handle = NULL;
+   pSRView->min_lod = 0.0f;
+
    struct pipe_sampler_view desc;
    memset(&desc, 0, sizeof desc);
    resource = CastPipeResource(pCreateSRView->hDrvResource);
@@ -1489,6 +1498,11 @@ CreateShaderResourceView1(
    ShaderResourceView *pSRView = CastShaderResourceView(hShaderResourceView);
    struct pipe_resource *resource;
    enum pipe_format format;
+
+   pSRView->handle = NULL;
+   pSRView->resource = CastResource(pCreateSRView->hDrvResource);
+   pSRView->min_lod_handle = NULL;
+   pSRView->min_lod = 0.0f;
 
    struct pipe_sampler_view desc;
    memset(&desc, 0, sizeof desc);
@@ -1583,6 +1597,10 @@ DestroyShaderResourceView(D3D10DDI_HDEVICE hDevice,                           //
 
    for (unsigned stage = 0; stage < MESA_SHADER_STAGES; ++stage) {
       for (unsigned i = 0; i < D3D10_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT; ++i) {
+         if (pDevice->shader_resource_views[stage][i] == pSRView) {
+            pDevice->shader_resource_views[stage][i] = NULL;
+            pDevice->sampler_views_dirty[stage] = true;
+         }
          if (pDevice->sampler_views[stage][i] == pSRView->handle) {
             pDevice->sampler_views[stage][i] = NULL;
             pDevice->sampler_views_dirty[stage] = true;
@@ -1590,8 +1608,12 @@ DestroyShaderResourceView(D3D10DDI_HDEVICE hDevice,                           //
       }
    }
 
+   if (pSRView->min_lod_handle)
+      pipe->sampler_view_release(pipe, pSRView->min_lod_handle);
+   pSRView->min_lod_handle = NULL;
    pipe->sampler_view_release(pipe, pSRView->handle);
    pSRView->handle = NULL;
+   pSRView->resource = NULL;
 }
 
 
