@@ -296,6 +296,7 @@ struct sgd12_queue
    struct cso_context *cso;
    struct u_upload_mgr *upload;
    HANDLE thread;
+   SRWLOCK submit_lock;
    SRWLOCK lock;
    CONDITION_VARIABLE wake;
    CONDITION_VARIABLE progress;

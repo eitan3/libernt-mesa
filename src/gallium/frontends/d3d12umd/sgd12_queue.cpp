@@ -140,6 +140,7 @@ sgd12_create_queue(D3D12DDI_HDEVICE handle, const D3D12DDIARG_CREATECOMMANDQUEUE
    struct sgd12_queue *queue = new (out.pDrvPrivate) sgd12_queue();
    queue->device = device;
    queue->rt = rt;
+   InitializeSRWLock(&queue->submit_lock);
    InitializeSRWLock(&queue->lock);
    InitializeConditionVariable(&queue->wake);
    InitializeConditionVariable(&queue->progress);
@@ -271,7 +272,7 @@ sgd12_is_busy_hr(HRESULT hr)
 
 static bool
 sgd12_wait_stream_progress(struct sgd12_queue *queue, uint64_t seq, uint64_t prev_done,
-                           unsigned *external_retries)
+                           unsigned *backoff_ms)
 {
    AcquireSRWLockExclusive(&queue->lock);
    if (queue->stopping) {
@@ -290,10 +291,11 @@ sgd12_wait_stream_progress(struct sgd12_queue *queue, uint64_t seq, uint64_t pre
    }
    ReleaseSRWLockExclusive(&queue->lock);
 
-   if (*external_retries >= 10)
-      return false;
-   ++(*external_retries);
-   Sleep(10);
+   DWORD delay = *backoff_ms ? *backoff_ms : 1u;
+   if (delay > 10u)
+      delay = 10u;
+   Sleep(delay);
+   *backoff_ms = delay < 10u ? delay * 2u : 10u;
    return true;
 }
 
@@ -317,7 +319,16 @@ sgd12_execute_command_lists(D3D12DDI_HCOMMANDQUEUE q_handle, UINT count, const D
          sub->buffers.push_back(list->commands);
    }
 
+   AcquireSRWLockExclusive(&queue->submit_lock);
+   AcquireSRWLockExclusive(&queue->lock);
+   if (queue->stopping) {
+      ReleaseSRWLockExclusive(&queue->lock);
+      ReleaseSRWLockExclusive(&queue->submit_lock);
+      delete sub;
+      return;
+   }
    const uint64_t seq = ++queue->sequence;
+   ReleaseSRWLockExclusive(&queue->lock);
    sub->sequence = seq;
 
    if (queue->context && queue->admit && device->kt.pfnSignalSynchronizationObjectFromGpu2Cb) {
@@ -327,7 +338,7 @@ sgd12_execute_command_lists(D3D12DDI_HCOMMANDQUEUE q_handle, UINT count, const D
       sig.BroadcastContextCount = 1;
       sig.BroadcastContextArray = &queue->context;
       sig.MonitoredFenceValueArray = &seq;
-      unsigned external_retries = 0;
+      unsigned backoff_ms = 0;
       for (;;) {
          AcquireSRWLockExclusive(&queue->lock);
          uint64_t prev_done = queue->completed_sequence;
@@ -340,8 +351,11 @@ sgd12_execute_command_lists(D3D12DDI_HCOMMANDQUEUE q_handle, UINT count, const D
             sub->wait_admit = true;
             break;
          }
-         if (!sgd12_is_busy_hr(hr) ||
-             !sgd12_wait_stream_progress(queue, seq, prev_done, &external_retries))
+         if (!sgd12_is_busy_hr(hr)) {
+            sgd12_set_error(device, hr);
+            break;
+         }
+         if (!sgd12_wait_stream_progress(queue, seq, prev_done, &backoff_ms))
             break;
       }
    }
@@ -352,7 +366,7 @@ sgd12_execute_command_lists(D3D12DDI_HCOMMANDQUEUE q_handle, UINT count, const D
       wait.ObjectCount = 1;
       wait.ObjectHandleArray = &queue->done;
       wait.MonitoredFenceValueArray = &seq;
-      unsigned external_retries = 0;
+      unsigned backoff_ms = 0;
       for (;;) {
          AcquireSRWLockExclusive(&queue->lock);
          uint64_t prev_done = queue->completed_sequence;
@@ -363,15 +377,25 @@ sgd12_execute_command_lists(D3D12DDI_HCOMMANDQUEUE q_handle, UINT count, const D
          HRESULT hr = device->kt.pfnWaitForSynchronizationObjectFromGpuCb(device->rt.handle, &wait);
          if (SUCCEEDED(hr))
             break;
-         if (!sgd12_is_busy_hr(hr) ||
-             !sgd12_wait_stream_progress(queue, seq, prev_done, &external_retries))
+         if (!sgd12_is_busy_hr(hr)) {
+            sgd12_set_error(device, hr);
+            break;
+         }
+         if (!sgd12_wait_stream_progress(queue, seq, prev_done, &backoff_ms))
             break;
       }
    }
 
    AcquireSRWLockExclusive(&queue->lock);
+   if (queue->stopping) {
+      ReleaseSRWLockExclusive(&queue->lock);
+      ReleaseSRWLockExclusive(&queue->submit_lock);
+      delete sub;
+      return;
+   }
    queue->pending.push_back(sub);
    ReleaseSRWLockExclusive(&queue->lock);
+   ReleaseSRWLockExclusive(&queue->submit_lock);
    WakeConditionVariable(&queue->wake);
 }
 
