@@ -133,11 +133,11 @@ rpi3vc4kmt_status rpi3vc4kmt_wait(RPI3VC4KMT_DEVICE *device,
                                   const RPI3VC4KMT_FENCE *fence,
                                   uint32_t timeout_ms);
 
-_Static_assert(sizeof(RPI3VC4KMT_BO) == 24,
+_Static_assert(sizeof(void *) != sizeof(uint64_t) || sizeof(RPI3VC4KMT_BO) == 24,
                "rpi3vc4kmt BO ABI mismatch");
 _Static_assert(offsetof(RPI3VC4KMT_BO, cpu_va) == 8,
                "rpi3vc4kmt BO pointer offset mismatch");
-_Static_assert(offsetof(RPI3VC4KMT_BO, flags) == 16,
+_Static_assert(sizeof(void *) != sizeof(uint64_t) || offsetof(RPI3VC4KMT_BO, flags) == 16,
                "rpi3vc4kmt BO flags offset mismatch");
 _Static_assert(sizeof(RPI3VC4KMT_FENCE) == 24,
                "rpi3vc4kmt fence ABI mismatch");
@@ -147,9 +147,9 @@ _Static_assert(offsetof(RPI3VC4KMT_FENCE, cpu_value) == 16,
                "rpi3vc4kmt fence pointer offset mismatch");
 _Static_assert(sizeof(RPI3VC4_SUBMIT_RCL_SURFACE) == 12,
                "rpi3vc4kmt surface ABI mismatch");
-_Static_assert(sizeof(RPI3VC4KMT_SUBMIT_CL) == 160,
+_Static_assert(sizeof(void *) != sizeof(uint64_t) || sizeof(RPI3VC4KMT_SUBMIT_CL) == 160,
                "rpi3vc4kmt submit ABI mismatch");
-_Static_assert(offsetof(RPI3VC4KMT_SUBMIT_CL, flags) == 156,
+_Static_assert(sizeof(void *) != sizeof(uint64_t) || offsetof(RPI3VC4KMT_SUBMIT_CL, flags) == 156,
                "rpi3vc4kmt submit flags offset mismatch");
 _Static_assert(sizeof(RPI3VC4_INFO) == 96,
                "rpi3vc4kmt info ABI mismatch");

@@ -1008,6 +1008,19 @@ if(MESA_V3D)
     endif()
 endif()
 
+# vc4_neon
+if(MESA_PROFILE STREQUAL "arm")
+    add_library(vc4_neon STATIC EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/vc4/vc4_tiling_lt.c"
+    )
+    mesa_target_defaults(vc4_neon)
+    target_include_directories(vc4_neon PRIVATE $<TARGET_PROPERTY:vc4,INCLUDE_DIRECTORIES>)
+    target_compile_options(vc4_neon PRIVATE
+        $<TARGET_PROPERTY:vc4,COMPILE_OPTIONS>
+        "$<$<COMPILE_LANGUAGE:C>:-DV3D_BUILD_NEON>"
+    )
+endif()
+
 # v3d_neon
 if(MESA_V3D)
     add_library(v3d_neon STATIC EXCLUDE_FROM_ALL)
@@ -1761,15 +1774,15 @@ target_compile_options(wsgdi PRIVATE
 )
 
 # vc4winsys
-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
     add_library(vc4winsys STATIC EXCLUDE_FROM_ALL)
     mesa_target_defaults(vc4winsys)
-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
         target_sources(vc4winsys PRIVATE
             "${PROJECT_SOURCE_DIR}/src/gallium/winsys/vc4/d3dkmt/vc4_d3dkmt_winsys.c"
         )
     endif()
-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
         target_include_directories(vc4winsys PRIVATE
             "${PROJECT_BINARY_DIR}/src/gallium/winsys/vc4/d3dkmt"
             "${PROJECT_SOURCE_DIR}/src/gallium/winsys/vc4/d3dkmt"
@@ -1788,7 +1801,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
             "${PROJECT_BINARY_DIR}/src/util/format"
         )
     endif()
-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
         target_compile_options(vc4winsys PRIVATE
             "$<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden>"
             "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_ALIGN_CHECK=0>"
@@ -1798,10 +1811,10 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
 endif()
 
 # vc4
-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
     add_library(vc4 STATIC EXCLUDE_FROM_ALL)
     mesa_target_defaults(vc4)
-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
         target_sources(vc4 PRIVATE
             "${PROJECT_SOURCE_DIR}/src/gallium/drivers/vc4/vc4_blit.c"
             "${PROJECT_SOURCE_DIR}/src/gallium/drivers/vc4/vc4_bufmgr.c"
@@ -1847,7 +1860,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
             "${PROJECT_SOURCE_DIR}/src/gallium/drivers/vc4/vc4_uniforms.c"
         )
     endif()
-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
         target_include_directories(vc4 PRIVATE
             "${PROJECT_BINARY_DIR}/src/gallium/drivers/vc4"
             "${PROJECT_SOURCE_DIR}/src/gallium/drivers/vc4"
@@ -1876,7 +1889,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
             "${PROJECT_BINARY_DIR}/src/util/format"
         )
     endif()
-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
         target_compile_options(vc4 PRIVATE
             "$<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden>"
             "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_ALIGN_CHECK=0>"
@@ -1976,7 +1989,7 @@ if(MESA_LLVMPIPE)
         "${MESA_LLVM_ROOT}/include"
     )
 endif()
-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
     target_compile_options(mesa_gallium PRIVATE
         "$<$<COMPILE_LANGUAGE:C>:-DGALLIUM_VC4>"
     )
@@ -2037,7 +2050,12 @@ if(MESA_V3D)
         "${MESA_LIBERNT_BUILD_DIR}/sdk/lib/3rdparty/zlib/libzlib.a"
     )
 endif()
-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec")
+if(MESA_PROFILE STREQUAL "arm")
+    target_link_libraries(mesa_gallium PRIVATE
+        "vc4_neon"
+    )
+endif()
+if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
     target_link_libraries(mesa_gallium PRIVATE
         "vc4"
         "vc4winsys"

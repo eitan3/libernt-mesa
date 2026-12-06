@@ -255,6 +255,7 @@ stw_framebuffer_get_size(struct stw_framebuffer *fb)
       fb->swap_hint_valid = false;
       fb->width = width;
       fb->height = height;
+      stw_notify_current_locked(fb);
    }
 
    client_pos.x = 0;

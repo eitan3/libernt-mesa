@@ -163,8 +163,10 @@ struct blitter_context_priv
 
    /* The Draw module overrides these functions.
     * Always create the blitter before Draw. */
+   void  *(*create_fs_state)(struct pipe_context *, const struct pipe_shader_state *);
    void   (*bind_fs_state)(struct pipe_context *, void *);
    void   (*delete_fs_state)(struct pipe_context *, void *);
+   void  *(*wrapped_create_fs_state)(struct pipe_context *, const struct pipe_shader_state *);
 };
 
 struct blitter_context *util_blitter_create(struct pipe_context *pipe)
@@ -184,6 +186,7 @@ struct blitter_context *util_blitter_create(struct pipe_context *pipe)
    ctx->base.pipe = pipe;
    ctx->base.draw_rectangle = util_blitter_draw_rectangle;
 
+   ctx->create_fs_state = pipe->create_fs_state;
    ctx->bind_fs_state = pipe->bind_fs_state;
    ctx->delete_fs_state = pipe->delete_fs_state;
 
@@ -553,8 +556,14 @@ void util_blitter_set_texture_multisample(struct blitter_context *blitter,
 
 void util_blitter_set_running_flag(struct blitter_context *blitter)
 {
+   struct blitter_context_priv *ctx = (struct blitter_context_priv*)blitter;
+   struct pipe_context *pipe = blitter->pipe;
+
    if (blitter->running) {
       _debug_printf("u_blitter:%i: Caught recursion. This is a driver bug.\n", __LINE__);
+   } else {
+      ctx->wrapped_create_fs_state = pipe->create_fs_state;
+      pipe->create_fs_state = ctx->create_fs_state;
    }
    blitter->running = true;
 
@@ -563,9 +572,14 @@ void util_blitter_set_running_flag(struct blitter_context *blitter)
 
 void util_blitter_unset_running_flag(struct blitter_context *blitter)
 {
+   struct blitter_context_priv *ctx = (struct blitter_context_priv*)blitter;
+
    if (!blitter->running) {
       _debug_printf("u_blitter:%i: Caught recursion. This is a driver bug.\n",
                     __LINE__);
+   } else {
+      assert(blitter->pipe->create_fs_state == ctx->create_fs_state);
+      blitter->pipe->create_fs_state = ctx->wrapped_create_fs_state;
    }
    blitter->running = false;
 

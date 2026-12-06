@@ -370,9 +370,6 @@ llvmpipe_create_context(struct pipe_screen *screen, void *priv,
       goto fail;
    }
 
-   /* must be done before installing Draw stages */
-   util_blitter_cache_all_shaders(llvmpipe->blitter);
-
    /* plug in AA line/point stages */
    draw_install_aaline_stage(llvmpipe->draw, &llvmpipe->pipe);
    draw_install_aapoint_stage(llvmpipe->draw, &llvmpipe->pipe, nir_type_bool1);
