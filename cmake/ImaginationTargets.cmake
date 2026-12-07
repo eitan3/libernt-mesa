@@ -43,7 +43,9 @@ function(mesa_pvr_target_defaults target)
         "${_mesa_img}/vulkan"
         "${_mesa_img}/vulkan/winsys"
         "${_mesa_img}/vulkan/pds"
-        "${_mesa_img}/vulkan/pds/pvr_pds_programs")
+        "${_mesa_img}/vulkan/pds/pvr_pds_programs"
+        "${PROJECT_SOURCE_DIR}/include/winddk"
+        "${MESA_LIBERNT_INCLUDE_DIR}")
     target_compile_definitions(${target} PRIVATE
         VK_USE_PLATFORM_WIN32_KHR
         HAVE_LIBDRM=1
