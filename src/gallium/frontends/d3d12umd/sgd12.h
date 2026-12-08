@@ -35,7 +35,7 @@
 #define SGD12_MAX_CBS           14u
 #define SGD12_MAX_SRVS          128u
 #define SGD12_MAX_SAMPLERS      16u
-#define SGD12_MAX_UAVS          8u
+#define SGD12_MAX_UAVS          64u
 #define SGD12_STAGES            (MESA_SHADER_COMPUTE + 1)
 
 struct sgd12_device;
@@ -161,6 +161,7 @@ struct sgd12_binding
    unsigned count;
    unsigned root_index;
    unsigned table_offset;
+   unsigned counter;
    bool buffer;
 };
 
@@ -208,6 +209,7 @@ struct sgd12_shader
    unsigned tess_output_prim;
    unsigned tess_partitioning;
    std::vector<struct sgd12_binding> bindings;
+   unsigned counter_base;
    uint8_t vs_input_driver_loc[PIPE_MAX_ATTRIBS];
    unsigned num_vs_inputs;
    unsigned block[3];

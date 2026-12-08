@@ -275,3 +275,15 @@ d3d10_rotate_resource_identities(struct pipe_context *pipe,
    return v3d_resource_rotate_identities(
       pipe, resources, runtime_resources, count);
 }
+
+void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource);
+
+void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource)
+{
+   (void)pipe;
+   (void)resource;
+}

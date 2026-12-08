@@ -170,11 +170,13 @@ DeleteEmptyShader(Device *pDevice,
  */
 
 static void
-SetConstantBuffers(mesa_shader_stage shader_type,    // IN
-                   D3D10DDI_HDEVICE hDevice,             // IN
-                   UINT StartBuffer,                     // IN
-                   UINT NumBuffers,                      // IN
-                   const D3D10DDI_HRESOURCE *phBuffers) // IN
+SetConstantBufferRanges(mesa_shader_stage shader_type,    // IN
+                        D3D10DDI_HDEVICE hDevice,             // IN
+                        UINT StartBuffer,                     // IN
+                        UINT NumBuffers,                      // IN
+                        const D3D10DDI_HRESOURCE *phBuffers,  // IN
+                        const UINT *pFirstConstant,           // IN
+                        const UINT *pNumConstants)            // IN
 {
    Device *pDevice = CastDevice(hDevice);
    struct pipe_context *pipe = pDevice->pipe;
@@ -183,8 +185,15 @@ SetConstantBuffers(mesa_shader_stage shader_type,    // IN
       struct pipe_constant_buffer cb;
       memset(&cb, 0, sizeof cb);
       cb.buffer = CastPipeResource(phBuffers[i]);
-      cb.buffer_offset = 0;
-      cb.buffer_size = cb.buffer ? cb.buffer->width0 : 0;
+      if (cb.buffer) {
+         /* A range is counted in 16-byte constants; reads past the buffer return zero. */
+         uint64_t offset = pFirstConstant ? (uint64_t)pFirstConstant[i] * 16u : 0;
+         uint64_t size = pNumConstants ? (uint64_t)pNumConstants[i] * 16u : cb.buffer->width0;
+         offset = MIN2(offset, (uint64_t)cb.buffer->width0);
+         size = MIN2(size, (uint64_t)cb.buffer->width0 - offset);
+         cb.buffer_offset = (unsigned)offset;
+         cb.buffer_size = (unsigned)size;
+      }
       const unsigned pipe_index =
          Shader_pipe_constant_buffer_index(StartBuffer + i);
       assert(pipe_index < PIPE_MAX_CONSTANT_BUFFERS);
@@ -194,6 +203,39 @@ SetConstantBuffers(mesa_shader_stage shader_type,    // IN
                                 &cb);
    }
 }
+
+
+static void
+SetConstantBuffers(mesa_shader_stage shader_type,    // IN
+                   D3D10DDI_HDEVICE hDevice,             // IN
+                   UINT StartBuffer,                     // IN
+                   UINT NumBuffers,                      // IN
+                   const D3D10DDI_HRESOURCE *phBuffers) // IN
+{
+   SetConstantBufferRanges(shader_type, hDevice, StartBuffer, NumBuffers, phBuffers, NULL, NULL);
+}
+
+
+#if SUPPORT_D3D11
+#define DEFINE_SET_CONSTANT_BUFFERS1(Name, Stage)                                          \
+void APIENTRY                                                                             \
+Name(D3D10DDI_HDEVICE hDevice, UINT StartBuffer, UINT NumBuffers,                         \
+     const D3D10DDI_HRESOURCE *phBuffers, const UINT *pFirstConstant,                     \
+     const UINT *pNumConstants)                                                           \
+{                                                                                         \
+   LOG_ENTRYPOINT();                                                                      \
+   SetConstantBufferRanges(Stage, hDevice, StartBuffer, NumBuffers, phBuffers,            \
+                           pFirstConstant, pNumConstants);                                \
+}
+
+DEFINE_SET_CONSTANT_BUFFERS1(VsSetConstantBuffers1, MESA_SHADER_VERTEX)
+DEFINE_SET_CONSTANT_BUFFERS1(PsSetConstantBuffers1, MESA_SHADER_FRAGMENT)
+DEFINE_SET_CONSTANT_BUFFERS1(GsSetConstantBuffers1, MESA_SHADER_GEOMETRY)
+DEFINE_SET_CONSTANT_BUFFERS1(HsSetConstantBuffers1, MESA_SHADER_TESS_CTRL)
+DEFINE_SET_CONSTANT_BUFFERS1(DsSetConstantBuffers1, MESA_SHADER_TESS_EVAL)
+DEFINE_SET_CONSTANT_BUFFERS1(CsSetConstantBuffers1, MESA_SHADER_COMPUTE)
+#undef DEFINE_SET_CONSTANT_BUFFERS1
+#endif
 
 
 /*

@@ -198,3 +198,15 @@ d3d10_open_resource(struct pipe_screen *screen,
       *allocation = 0;
    return NULL;
 }
+
+void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource);
+
+void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource)
+{
+   (void)pipe;
+   (void)resource;
+}

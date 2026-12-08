@@ -99,6 +99,25 @@ SetViewports(D3D10DDI_HDEVICE hDevice,                                        //
    pipe->set_viewport_states(pipe, 0, NumViewports + ClearViewports,
                              states);
 
+   for (UINT i = 0; i < NumViewports + ClearViewports; ++i) {
+      struct pipe_scissor_state *s = &pDevice->viewport_scissors[i];
+      if (i < NumViewports) {
+         const D3D10_DDI_VIEWPORT *pViewport = &pViewports[i];
+         float left = floorf(pViewport->TopLeftX);
+         float top = floorf(pViewport->TopLeftY);
+         float right = floorf(pViewport->TopLeftX + pViewport->Width);
+         float bottom = floorf(pViewport->TopLeftY + pViewport->Height);
+         s->minx = left <= 0.0f ? 0 : (unsigned)MIN2(left, max_size);
+         s->miny = top <= 0.0f ? 0 : (unsigned)MIN2(top, max_size);
+         s->maxx = right <= 0.0f ? 0 : (unsigned)MIN2(right, max_size);
+         s->maxy = bottom <= 0.0f ? 0 : (unsigned)MIN2(bottom, max_size);
+      } else {
+         memset(s, 0, sizeof(*s));
+      }
+   }
+   pDevice->num_viewports = NumViewports;
+   pDevice->scissors_dirty = true;
+
    pDevice->viewport_width = extent_width;
    pDevice->viewport_height = extent_height;
 
@@ -130,8 +149,8 @@ SetScissorRects(D3D10DDI_HDEVICE hDevice,                            // IN
 {
    LOG_ENTRYPOINT();
 
-   struct pipe_context *pipe = CastPipeContext(hDevice);
-   struct pipe_scissor_state states[PIPE_MAX_VIEWPORTS];
+   Device *pDevice = CastDevice(hDevice);
+   struct pipe_scissor_state *states = pDevice->user_scissors;
 
    ASSERT(NumScissorRects + ClearScissorRects <=
           D3D10_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
@@ -149,8 +168,8 @@ SetScissorRects(D3D10DDI_HDEVICE hDevice,                            // IN
       memset(states + NumScissorRects, 0,
              sizeof(struct pipe_scissor_state) * ClearScissorRects);
    }
-   pipe->set_scissor_states(pipe, 0, NumScissorRects + ClearScissorRects,
-                            states);
+   pDevice->num_scissors = NumScissorRects;
+   pDevice->scissors_dirty = true;
 }
 
 
@@ -237,7 +256,7 @@ CreateRasterizerState(
    state.cull_face = translate_cull_mode(pRasterizerDesc->CullMode);
    state.fill_front = translate_fill_mode(pRasterizerDesc->FillMode);
    state.fill_back = state.fill_front;
-   state.scissor = (pRasterizerDesc->ScissorEnable ? 1 : 0);
+   state.scissor = 1;
    state.line_smooth = (pRasterizerDesc->AntialiasedLineEnable ? 1 : 0);
    state.offset_units = (float)pRasterizerDesc->DepthBias;
    state.offset_scale = pRasterizerDesc->SlopeScaledDepthBias;
@@ -245,7 +264,7 @@ CreateRasterizerState(
    state.offset_point = state.offset_line = state.offset_tri =
       pRasterizerDesc->DepthBias != 0 ||
       pRasterizerDesc->SlopeScaledDepthBias != 0.0f;
-   state.multisample = /* pRasterizerDesc->MultisampleEnable */ 0;
+   state.multisample = 0;
    state.half_pixel_center = 1;
    state.bottom_edge_rule = 0;
    state.clip_halfz = 1;
@@ -261,6 +280,7 @@ CreateRasterizerState(
    state.line_rectangular = 0;
 
    pRasterizerState->state = state;
+   pRasterizerState->user_scissor = pRasterizerDesc->ScissorEnable != 0;
    memset(pRasterizerState->variants, 0, sizeof pRasterizerState->variants);
    pRasterizerState->handle = pipe->create_rasterizer_state(pipe, &state);
 }
@@ -288,10 +308,12 @@ DestroyRasterizerState(D3D10DDI_HDEVICE hDevice,                     // IN
    RasterizerState *pRasterizerState = CastRasterizerState(hRasterizerState);
 
    pipe->delete_rasterizer_state(pipe, pRasterizerState->handle);
-   for (unsigned i = 0; i < 2; ++i) {
-      for (unsigned j = 0; j <= PIPE_MAX_CLIP_PLANES; ++j) {
-         if (pRasterizerState->variants[i][j])
-            pipe->delete_rasterizer_state(pipe, pRasterizerState->variants[i][j]);
+   for (unsigned m = 0; m < 2; ++m) {
+      for (unsigned i = 0; i < 2; ++i) {
+         for (unsigned j = 0; j <= PIPE_MAX_CLIP_PLANES; ++j) {
+            if (pRasterizerState->variants[m][i][j])
+               pipe->delete_rasterizer_state(pipe, pRasterizerState->variants[m][i][j]);
+         }
       }
    }
 }
@@ -328,6 +350,7 @@ SetRasterizerState(D3D10DDI_HDEVICE hDevice,                   // IN
          default_state.fill_front = PIPE_POLYGON_MODE_FILL;
          default_state.fill_back = PIPE_POLYGON_MODE_FILL;
          default_state.half_pixel_center = 1;
+         default_state.scissor = 1;
          default_state.clip_halfz = 1;
          default_state.depth_clip_near = 1;
          default_state.depth_clip_far = 1;
@@ -350,5 +373,6 @@ SetRasterizerState(D3D10DDI_HDEVICE hDevice,                   // IN
 
    pDevice->bound_rasterizer = CastRasterizerState(hRasterizerState);
    pDevice->bound_rasterizer_handle = state;
+   pDevice->scissors_dirty = true;
    pipe->bind_rasterizer_state(pipe, state);
 }

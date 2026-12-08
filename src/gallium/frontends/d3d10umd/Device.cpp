@@ -50,6 +50,7 @@
 #include "util/u_framebuffer.h"
 
 #include <stddef.h>
+#include <vector>
 
 EXTERN_C struct pipe_screen *
 d3d10_create_screen(void *adapter, void *device, const void *callbacks);
@@ -238,6 +239,361 @@ GeometryShaderWithStreamOutputIsD3D10Compatible(
  * ----------------------------------------------------------------------
  */
 
+#if SUPPORT_D3D11
+/*
+ * The D3D11.1 dispatch table changes the argument shape of a few D3D11 entries;
+ * these adapters convert to the D3D11 shapes the frontend already implements.
+ */
+class StageSignatures10
+{
+public:
+   explicit StageSignatures10(const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+      : present(pSignatures != NULL)
+   {
+      memset(&args, 0, sizeof args);
+      if (!pSignatures)
+         return;
+      Copy(pSignatures->pInputSignature, pSignatures->NumInputSignatureEntries, input);
+      Copy(pSignatures->pOutputSignature, pSignatures->NumOutputSignatureEntries, output);
+      args.pInputSignature = input.empty() ? NULL : input.data();
+      args.NumInputSignatureEntries = (UINT)input.size();
+      args.pOutputSignature = output.empty() ? NULL : output.data();
+      args.NumOutputSignatureEntries = (UINT)output.size();
+   }
+
+   explicit StageSignatures10(const D3D11_1DDIARG_TESSELLATION_IO_SIGNATURES *pSignatures)
+      : present(pSignatures != NULL)
+   {
+      memset(&args, 0, sizeof args);
+      memset(&tessellation, 0, sizeof tessellation);
+      if (!pSignatures)
+         return;
+      Copy(pSignatures->pInputSignature, pSignatures->NumInputSignatureEntries, input);
+      Copy(pSignatures->pOutputSignature, pSignatures->NumOutputSignatureEntries, output);
+      Copy(pSignatures->pPatchConstantSignature, pSignatures->NumPatchConstantSignatureEntries, patch);
+      tessellation.pInputSignature = input.empty() ? NULL : input.data();
+      tessellation.NumInputSignatureEntries = (UINT)input.size();
+      tessellation.pOutputSignature = output.empty() ? NULL : output.data();
+      tessellation.NumOutputSignatureEntries = (UINT)output.size();
+      tessellation.pPatchConstantSignature = patch.empty() ? NULL : patch.data();
+      tessellation.NumPatchConstantSignatureEntries = (UINT)patch.size();
+   }
+
+   const D3D10DDIARG_STAGE_IO_SIGNATURES *Stage() const { return present ? &args : NULL; }
+   const D3D11DDIARG_TESSELLATION_IO_SIGNATURES *Tessellation() const { return present ? &tessellation : NULL; }
+
+private:
+   static void Copy(const D3D11_1DDIARG_SIGNATURE_ENTRY2 *pEntries, UINT Count,
+                    std::vector<D3D10DDIARG_SIGNATURE_ENTRY> &out)
+   {
+      if (!pEntries)
+         Count = 0;
+      out.resize(Count);
+      for (UINT i = 0; i < Count; ++i) {
+         out[i].SystemValue = pEntries[i].SystemValue;
+         out[i].Register = pEntries[i].Register;
+         out[i].Mask = pEntries[i].Mask;
+      }
+   }
+
+   bool present;
+   std::vector<D3D10DDIARG_SIGNATURE_ENTRY> input, output, patch;
+   D3D10DDIARG_STAGE_IO_SIGNATURES args;
+   D3D11DDIARG_TESSELLATION_IO_SIGNATURES tessellation;
+};
+
+
+static SIZE_T APIENTRY
+CalcPrivateShaderSize11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode,
+                          const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   return CalcPrivateShaderSize(hDevice, pCode, signatures.Stage());
+}
+
+
+static void APIENTRY
+CreateVertexShader11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER hShader,
+                       D3D10DDI_HRTSHADER hRTShader,
+                       const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   CreateVertexShader(hDevice, pCode, hShader, hRTShader, signatures.Stage());
+}
+
+
+static void APIENTRY
+CreateGeometryShader11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER hShader,
+                         D3D10DDI_HRTSHADER hRTShader,
+                         const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   CreateGeometryShader(hDevice, pCode, hShader, hRTShader, signatures.Stage());
+}
+
+
+static void APIENTRY
+CreatePixelShader11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER hShader,
+                      D3D10DDI_HRTSHADER hRTShader,
+                      const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   CreatePixelShader(hDevice, pCode, hShader, hRTShader, signatures.Stage());
+}
+
+
+static SIZE_T APIENTRY
+CalcPrivateGeometryShaderWithStreamOutput11_1(
+   D3D10DDI_HDEVICE hDevice,
+   const D3D11DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT *pCreateData,
+   const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   return CalcPrivateGeometryShaderWithStreamOutput11(hDevice, pCreateData, signatures.Stage());
+}
+
+
+static void APIENTRY
+CreateGeometryShaderWithStreamOutput11_1(
+   D3D10DDI_HDEVICE hDevice,
+   const D3D11DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT *pCreateData,
+   D3D10DDI_HSHADER hShader, D3D10DDI_HRTSHADER hRTShader,
+   const D3D11_1DDIARG_STAGE_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   CreateGeometryShaderWithStreamOutput11(hDevice, pCreateData, hShader, hRTShader,
+                                          signatures.Stage());
+}
+
+
+static SIZE_T APIENTRY
+CalcPrivateTessellationShaderSize11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode,
+                                      const D3D11_1DDIARG_TESSELLATION_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   return CalcPrivateTessellationShaderSize(hDevice, pCode, signatures.Tessellation());
+}
+
+
+static void APIENTRY
+CreateHullShader11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER hShader,
+                     D3D10DDI_HRTSHADER hRTShader,
+                     const D3D11_1DDIARG_TESSELLATION_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   CreateHullShader(hDevice, pCode, hShader, hRTShader, signatures.Tessellation());
+}
+
+
+static void APIENTRY
+CreateDomainShader11_1(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER hShader,
+                       D3D10DDI_HRTSHADER hRTShader,
+                       const D3D11_1DDIARG_TESSELLATION_IO_SIGNATURES *pSignatures)
+{
+   StageSignatures10 signatures(pSignatures);
+   CreateDomainShader(hDevice, pCode, hShader, hRTShader, signatures.Tessellation());
+}
+
+
+static D3D10_DDI_RASTERIZER_DESC
+RasterizerDesc10(const D3D11_1_DDI_RASTERIZER_DESC *pDesc)
+{
+   D3D10_DDI_RASTERIZER_DESC desc;
+   desc.FillMode = pDesc->FillMode;
+   desc.CullMode = pDesc->CullMode;
+   desc.FrontCounterClockwise = pDesc->FrontCounterClockwise;
+   desc.DepthBias = pDesc->DepthBias;
+   desc.DepthBiasClamp = pDesc->DepthBiasClamp;
+   desc.SlopeScaledDepthBias = pDesc->SlopeScaledDepthBias;
+   desc.DepthClipEnable = pDesc->DepthClipEnable;
+   desc.ScissorEnable = pDesc->ScissorEnable;
+   desc.MultisampleEnable = pDesc->MultisampleEnable;
+   desc.AntialiasedLineEnable = pDesc->AntialiasedLineEnable;
+   return desc;
+}
+
+
+static SIZE_T APIENTRY
+CalcPrivateRasterizerStateSize11_1(D3D10DDI_HDEVICE hDevice,
+                                   const D3D11_1_DDI_RASTERIZER_DESC *pDesc)
+{
+   D3D10_DDI_RASTERIZER_DESC desc = RasterizerDesc10(pDesc);
+   return CalcPrivateRasterizerStateSize(hDevice, &desc);
+}
+
+
+static void APIENTRY
+CreateRasterizerState11_1(D3D10DDI_HDEVICE hDevice, const D3D11_1_DDI_RASTERIZER_DESC *pDesc,
+                          D3D10DDI_HRASTERIZERSTATE hRasterizerState,
+                          D3D10DDI_HRTRASTERIZERSTATE hRTRasterizerState)
+{
+   D3D10_DDI_RASTERIZER_DESC desc = RasterizerDesc10(pDesc);
+   /* FIXME: ForcedSampleCount rasterizes at the render target's own sample count */
+   CreateRasterizerState(hDevice, &desc, hRasterizerState, hRTRasterizerState);
+}
+
+
+static void APIENTRY
+ResourceUpdateSubResourceUP11_1(D3D10DDI_HDEVICE hDevice, D3D10DDI_HRESOURCE hResource,
+                                UINT DstSubResource, const D3D10_DDI_BOX *pDstBox,
+                                const VOID *pSysMemUP, UINT RowPitch, UINT DepthPitch,
+                                UINT CopyFlags)
+{
+   /* NO_OVERWRITE and DISCARD only relax ordering; a full update honours both. */
+   ResourceUpdateSubResourceUP(hDevice, hResource, DstSubResource, pDstBox, pSysMemUP,
+                               RowPitch, DepthPitch);
+}
+
+
+static void APIENTRY
+ResourceCopyRegion11_1(D3D10DDI_HDEVICE hDevice, D3D10DDI_HRESOURCE hDstResource,
+                       UINT DstSubResource, UINT DstX, UINT DstY, UINT DstZ,
+                       D3D10DDI_HRESOURCE hSrcResource, UINT SrcSubResource,
+                       const D3D10_DDI_BOX *pSrcBox, UINT CopyFlags)
+{
+   ResourceCopyRegion(hDevice, hDstResource, DstSubResource, DstX, DstY, DstZ,
+                      hSrcResource, SrcSubResource, pSrcBox);
+}
+
+
+static BOOL APIENTRY
+Flush11_1(D3D10DDI_HDEVICE hDevice, UINT FlushFlags)
+{
+   Flush(hDevice);
+   return TRUE;
+}
+
+
+static void APIENTRY
+RelocateDeviceFuncs11_1(D3D10DDI_HDEVICE hDevice,
+                        struct D3D11_1DDI_DEVICEFUNCS *pDeviceFunctions)
+{
+   LOG_ENTRYPOINT();
+}
+
+
+static void APIENTRY
+Discard11_1(D3D10DDI_HDEVICE hDevice, D3D11DDI_HANDLETYPE HandleType, VOID *hResourceOrView,
+            const D3D10_DDI_RECT *pRects, UINT NumRects)
+{
+   /* Discarded contents are undefined, so keeping them is a valid discard. */
+}
+
+
+static void APIENTRY
+AssignDebugBinary11_1(D3D10DDI_HDEVICE hDevice, D3D10DDI_HSHADER hShader,
+                      UINT uBinarySize, const VOID *pBinary)
+{
+}
+
+
+static void APIENTRY
+CheckDirectFlipSupport11_1(D3D10DDI_HDEVICE hDevice, D3D10DDI_HRESOURCE hResource1,
+                           D3D10DDI_HRESOURCE hResource2, UINT CheckDirectFlipFlags,
+                           BOOL *pSupported)
+{
+   *pSupported = FALSE;
+}
+
+
+static void APIENTRY
+ClearView11_1(D3D10DDI_HDEVICE hDevice, D3D11DDI_HANDLETYPE viewType, VOID *hView,
+              const FLOAT Color[4], const D3D10_DDI_RECT *pRects, UINT NumRects)
+{
+   LOG_ENTRYPOINT();
+
+   if (viewType == D3D10DDI_HT_RENDERTARGETVIEW) {
+      D3D10DDI_HRENDERTARGETVIEW hRTV = { hView };
+      ClearRenderTargetViewRects(hDevice, hRTV, Color, pRects, NumRects);
+   } else if (viewType == D3D11DDI_HT_UNORDEREDACCESSVIEW && !NumRects) {
+      D3D11DDI_HUNORDEREDACCESSVIEW hUAV = { hView };
+      ClearUnorderedAccessViewFloat(hDevice, hUAV, Color);
+   } else {
+      /* TODO: clear rectangles of an unordered access view */
+   }
+}
+
+
+static void
+FillDeviceFuncs11_1(D3D11_1DDI_DEVICEFUNCS *d, const D3D11DDI_DEVICEFUNCS *s)
+{
+#define SAME(Name) d->pfn##Name = s->pfn##Name
+   SAME(PsSetShaderResources); SAME(PsSetShader); SAME(PsSetSamplers); SAME(VsSetShader);
+   SAME(DrawIndexed); SAME(Draw); SAME(DynamicIABufferMapNoOverwrite); SAME(DynamicIABufferUnmap);
+   SAME(DynamicConstantBufferMapDiscard); SAME(DynamicIABufferMapDiscard);
+   SAME(DynamicConstantBufferUnmap); SAME(IaSetInputLayout); SAME(IaSetVertexBuffers);
+   SAME(IaSetIndexBuffer); SAME(DrawIndexedInstanced); SAME(DrawInstanced);
+   SAME(DynamicResourceMapDiscard); SAME(DynamicResourceUnmap); SAME(GsSetShader);
+   SAME(IaSetTopology); SAME(StagingResourceMap); SAME(StagingResourceUnmap);
+   SAME(VsSetShaderResources); SAME(VsSetSamplers); SAME(GsSetShaderResources); SAME(GsSetSamplers);
+   SAME(SetRenderTargets); SAME(ShaderResourceViewReadAfterWriteHazard);
+   SAME(ResourceReadAfterWriteHazard); SAME(SetBlendState); SAME(SetDepthStencilState);
+   SAME(SetRasterizerState); SAME(QueryEnd); SAME(QueryBegin); SAME(SoSetTargets); SAME(DrawAuto);
+   SAME(SetViewports); SAME(SetScissorRects); SAME(ClearRenderTargetView);
+   SAME(ClearDepthStencilView); SAME(SetPredication); SAME(QueryGetData); SAME(GenMips);
+   SAME(ResourceCopy); SAME(ResourceResolveSubresource); SAME(ResourceMap); SAME(ResourceUnmap);
+   SAME(ResourceIsStagingBusy); SAME(CalcPrivateResourceSize); SAME(CalcPrivateOpenedResourceSize);
+   SAME(CreateResource); SAME(OpenResource); SAME(DestroyResource);
+   SAME(CalcPrivateShaderResourceViewSize); SAME(CreateShaderResourceView);
+   SAME(DestroyShaderResourceView); SAME(CalcPrivateRenderTargetViewSize);
+   SAME(CreateRenderTargetView); SAME(DestroyRenderTargetView); SAME(CalcPrivateDepthStencilViewSize);
+   SAME(CreateDepthStencilView); SAME(DestroyDepthStencilView); SAME(CalcPrivateElementLayoutSize);
+   SAME(CreateElementLayout); SAME(DestroyElementLayout); SAME(DestroyBlendState);
+   SAME(CalcPrivateDepthStencilStateSize); SAME(CreateDepthStencilState);
+   SAME(DestroyDepthStencilState); SAME(DestroyRasterizerState); SAME(DestroyShader);
+   SAME(CalcPrivateSamplerSize); SAME(CreateSampler); SAME(DestroySampler); SAME(CalcPrivateQuerySize);
+   SAME(CreateQuery); SAME(DestroyQuery); SAME(CheckFormatSupport); SAME(CheckMultisampleQualityLevels);
+   SAME(CheckCounterInfo); SAME(CheckCounter); SAME(DestroyDevice); SAME(SetTextFilterSize);
+   SAME(ResourceConvert); SAME(DrawIndexedInstancedIndirect); SAME(DrawInstancedIndirect);
+   SAME(CommandListExecute); SAME(HsSetShaderResources); SAME(HsSetShader); SAME(HsSetSamplers);
+   SAME(DsSetShaderResources); SAME(DsSetShader); SAME(DsSetSamplers);
+   SAME(CheckDeferredContextHandleSizes); SAME(CalcDeferredContextHandleSize);
+   SAME(CalcPrivateDeferredContextSize); SAME(CreateDeferredContext); SAME(AbandonCommandList);
+   SAME(CalcPrivateCommandListSize); SAME(CreateCommandList); SAME(DestroyCommandList);
+   SAME(PsSetShaderWithIfaces); SAME(VsSetShaderWithIfaces); SAME(GsSetShaderWithIfaces);
+   SAME(HsSetShaderWithIfaces); SAME(DsSetShaderWithIfaces); SAME(CsSetShaderWithIfaces);
+   SAME(CreateComputeShader); SAME(CsSetShader); SAME(CsSetShaderResources); SAME(CsSetSamplers);
+   SAME(CalcPrivateUnorderedAccessViewSize); SAME(CreateUnorderedAccessView);
+   SAME(DestroyUnorderedAccessView); SAME(ClearUnorderedAccessViewUint);
+   SAME(ClearUnorderedAccessViewFloat); SAME(CsSetUnorderedAccessViews); SAME(Dispatch);
+   SAME(DispatchIndirect); SAME(SetResourceMinLOD); SAME(CopyStructureCount); SAME(RecycleCommandList);
+   SAME(RecycleCreateCommandList); SAME(RecycleCreateDeferredContext); SAME(RecycleDestroyCommandList);
+#undef SAME
+
+   d->pfnDefaultConstantBufferUpdateSubresourceUP = ResourceUpdateSubResourceUP11_1;
+   d->pfnResourceUpdateSubresourceUP = ResourceUpdateSubResourceUP11_1;
+   d->pfnResourceCopyRegion = ResourceCopyRegion11_1;
+   d->pfnResourceConvertRegion = ResourceCopyRegion11_1;
+   d->pfnVsSetConstantBuffers = VsSetConstantBuffers1;
+   d->pfnPsSetConstantBuffers = PsSetConstantBuffers1;
+   d->pfnGsSetConstantBuffers = GsSetConstantBuffers1;
+   d->pfnHsSetConstantBuffers = HsSetConstantBuffers1;
+   d->pfnDsSetConstantBuffers = DsSetConstantBuffers1;
+   d->pfnCsSetConstantBuffers = CsSetConstantBuffers1;
+   d->pfnFlush = Flush11_1;
+   d->pfnRelocateDeviceFuncs = RelocateDeviceFuncs11_1;
+   d->pfnCalcPrivateBlendStateSize = CalcPrivateBlendStateSize11_1;
+   d->pfnCreateBlendState = CreateBlendState11_1;
+   d->pfnCalcPrivateRasterizerStateSize = CalcPrivateRasterizerStateSize11_1;
+   d->pfnCreateRasterizerState = CreateRasterizerState11_1;
+   d->pfnCalcPrivateShaderSize = CalcPrivateShaderSize11_1;
+   d->pfnCreateVertexShader = CreateVertexShader11_1;
+   d->pfnCreateGeometryShader = CreateGeometryShader11_1;
+   d->pfnCreatePixelShader = CreatePixelShader11_1;
+   d->pfnCalcPrivateGeometryShaderWithStreamOutput = CalcPrivateGeometryShaderWithStreamOutput11_1;
+   d->pfnCreateGeometryShaderWithStreamOutput = CreateGeometryShaderWithStreamOutput11_1;
+   d->pfnCreateHullShader = CreateHullShader11_1;
+   d->pfnCreateDomainShader = CreateDomainShader11_1;
+   d->pfnCalcPrivateTessellationShaderSize = CalcPrivateTessellationShaderSize11_1;
+   d->pfnDiscard = Discard11_1;
+   d->pfnAssignDebugBinary = AssignDebugBinary11_1;
+   d->pfnDynamicConstantBufferMapNoOverwrite = s->pfnDynamicIABufferMapNoOverwrite;
+   d->pfnCheckDirectFlipSupport = CheckDirectFlipSupport11_1;
+   d->pfnClearView = ClearView11_1;
+}
+#endif
+
+
 SIZE_T APIENTRY
 CalcPrivateDeviceSize(D3D10DDI_HADAPTER hAdapter,                          // IN
                       __in const D3D10DDIARG_CALCPRIVATEDEVICESIZE *pData) // IN
@@ -263,6 +619,10 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
    LOG_ENTRYPOINT();
 
    bool isD3D11 = false;
+   bool isD3D11_1 = false;
+#if SUPPORT_D3D11
+   D3D11DDI_DEVICEFUNCS funcs11;
+#endif
 
    if (0) {
       DebugPrintf("hAdapter = %p\n", hAdapter);
@@ -289,6 +649,10 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
    case D3D11_0_7_DDI_INTERFACE_VERSION:
       isD3D11 = true;
       break;
+   case D3D11_1_DDI_INTERFACE_VERSION:
+      isD3D11 = true;
+      isD3D11_1 = true;
+      break;
 #endif
    default:
       DebugPrintf("%s: unsupported interface version 0x%08x\n",
@@ -300,6 +664,7 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
 
    Device *pDevice = CastDevice(pCreateData->hDrvDevice);
    memset(pDevice, 0, sizeof *pDevice);
+   pDevice->sample_mask = ~0u;
 
    pDevice->hRTCoreLayer = pCreateData->hRTCoreLayer;
    pDevice->hDevice = (HANDLE)pCreateData->hRTDevice.handle;
@@ -417,12 +782,17 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
    static_assert(sizeof(D3D10DDI_DEVICEFUNCS) ==
                  offsetof(D3D11DDI_DEVICEFUNCS, pfnResourceConvert),
                  "D3D11 core dispatch must retain the D3D10 table prefix");
-   if (isD3D11)
-      memset(pCreateData->p11DeviceFuncs, 0, sizeof(*pCreateData->p11DeviceFuncs));
-#endif
+   D3D11DDI_DEVICEFUNCS *p11Target = NULL;
+   if (isD3D11) {
+      p11Target = isD3D11_1 ? &funcs11 : pCreateData->p11DeviceFuncs;
+      memset(p11Target, 0, sizeof(*p11Target));
+   }
    D3D10DDI_DEVICEFUNCS *pDeviceFuncs = isD3D11
-      ? reinterpret_cast<D3D10DDI_DEVICEFUNCS *>(pCreateData->p11DeviceFuncs)
+      ? reinterpret_cast<D3D10DDI_DEVICEFUNCS *>(p11Target)
       : pCreateData->pDeviceFuncs;
+#else
+   D3D10DDI_DEVICEFUNCS *pDeviceFuncs = pCreateData->pDeviceFuncs;
+#endif
    pDeviceFuncs->pfnDefaultConstantBufferUpdateSubresourceUP = ResourceUpdateSubResourceUP;
    pDeviceFuncs->pfnVsSetConstantBuffers = VsSetConstantBuffers;
    pDeviceFuncs->pfnPsSetShaderResources = PsSetShaderResources;
@@ -541,7 +911,7 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
 
 #if SUPPORT_D3D11
    if (isD3D11) {
-      D3D11DDI_DEVICEFUNCS *p11DeviceFuncs = pCreateData->p11DeviceFuncs;
+      D3D11DDI_DEVICEFUNCS *p11DeviceFuncs = p11Target;
       p11DeviceFuncs->pfnSetRenderTargets = SetRenderTargets11;
       p11DeviceFuncs->pfnRelocateDeviceFuncs = RelocateDeviceFuncs11;
       p11DeviceFuncs->pfnCalcPrivateResourceSize = CalcPrivateResourceSize11;
@@ -592,6 +962,10 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
       p11DeviceFuncs->pfnDispatchIndirect = DispatchIndirect;
       p11DeviceFuncs->pfnSetResourceMinLOD = SetResourceMinLOD;
       p11DeviceFuncs->pfnCopyStructureCount = CopyStructureCount;
+      if (isD3D11_1) {
+         memset(pCreateData->p11_1DeviceFuncs, 0, sizeof(*pCreateData->p11_1DeviceFuncs));
+         FillDeviceFuncs11_1(pCreateData->p11_1DeviceFuncs, p11DeviceFuncs);
+      }
    }
 #endif
 
@@ -685,11 +1059,13 @@ DestroyDevice(D3D10DDI_HDEVICE hDevice)   // IN
    }
    if (pDevice->default_rasterizer_state)
       pipe->delete_rasterizer_state(pipe, pDevice->default_rasterizer_state);
-   for (unsigned i = 0; i < 2; ++i) {
-      for (unsigned j = 0; j <= PIPE_MAX_CLIP_PLANES; ++j) {
-         if (pDevice->default_rasterizer_variants[i][j])
-            pipe->delete_rasterizer_state(pipe,
-                                          pDevice->default_rasterizer_variants[i][j]);
+   for (unsigned m = 0; m < 2; ++m) {
+      for (unsigned i = 0; i < 2; ++i) {
+         for (unsigned j = 0; j <= PIPE_MAX_CLIP_PLANES; ++j) {
+            if (pDevice->default_rasterizer_variants[m][i][j])
+               pipe->delete_rasterizer_state(pipe,
+                                             pDevice->default_rasterizer_variants[m][i][j]);
+         }
       }
    }
    if (pDevice->default_sampler_state)
@@ -1131,6 +1507,8 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
       supported = true;
       *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET;
       *pFormatCaps |= D3D10_DDI_FORMAT_SUPPORT_BLENDABLE;
+      if (util_format_is_pure_uint(format))
+         *pFormatCaps |= D3D11_1DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP;
 
       if (screen->is_format_supported(screen, format, PIPE_TEXTURE_2D, 4, 4,
                                       PIPE_BIND_RENDER_TARGET)) {

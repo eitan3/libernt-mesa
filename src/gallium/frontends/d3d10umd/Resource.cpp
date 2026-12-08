@@ -61,6 +61,10 @@ d3d10_open_resource(struct pipe_screen *screen,
                     void *runtime_resource,
                     D3DKMT_HANDLE *allocation);
 
+EXTERN_C void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource);
+
 
 /*
  * ----------------------------------------------------------------------
@@ -693,6 +697,7 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
    free(pResource->transfers);
    free(pResource->maps);
 
+   d3d10_destroy_resource(pipe, pResource->resource);
    pipe_resource_reference(&pResource->resource, NULL);
 }
 

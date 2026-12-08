@@ -23,6 +23,9 @@
 #define D3D10UMD_UAV_COUNTER_IMAGE_BASE 8u
 
 bool
+ShaderNIRIsDxil(const UINT *pShaderCode);
+
+bool
 ShaderNIRWrapDxbc(const UINT *pShaderCode,
                   mesa_shader_stage stage,
                   const D3D10DDIARG_SIGNATURE_ENTRY *in_entries, UINT in_count,
@@ -51,16 +54,17 @@ ShaderNIRFromSpirv(struct pipe_screen *screen,
                    mesa_shader_stage stage,
                    const struct vkd3d_shader_code *spirv,
                    uint8_t vs_input_driver_loc[PIPE_MAX_ATTRIBS],
-                   unsigned *num_vs_inputs);
+                   unsigned *num_vs_inputs,
+                   unsigned uav_counter_image_base);
 
 void
 ShaderNIRFinalize(struct pipe_screen *screen,
                   nir_shader *nir,
                   unsigned num_textures,
                   uint32_t samplers_mask,
-                  uint32_t images_mask,
-                  uint32_t image_buffers_mask,
-                  uint32_t msaa_images_mask,
+                  uint64_t images_mask,
+                  uint64_t image_buffers_mask,
+                  uint64_t msaa_images_mask,
                   unsigned num_ubos);
 
 #endif /* SHADER_NIR_CORE_H */

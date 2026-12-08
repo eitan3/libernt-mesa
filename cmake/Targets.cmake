@@ -1773,6 +1773,83 @@ target_compile_options(wsgdi PRIVATE
     "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_MEMORY_ACCESS=0>"
 )
 
+# softpipe
+if(NOT MESA_LLVMPIPE)
+    add_library(softpipe STATIC EXCLUDE_FROM_ALL)
+    mesa_target_defaults(softpipe)
+    if(NOT MESA_LLVMPIPE)
+        target_sources(softpipe PRIVATE
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_buffer.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_clear.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_context.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_compute.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_draw_arrays.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_fence.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_flush.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_fs_exec.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_image.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_prim_vbuf.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_quad_blend.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_quad_depth_test.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_quad_fs.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_quad_pipe.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_query.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_screen.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_setup.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_blend.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_clip.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_derived.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_image.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_rasterizer.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_sampler.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_shader.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_so.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_surface.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_state_vertex.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_surface.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_tex_sample.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_tex_tile_cache.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_texture.c"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe/sp_tile_cache.c"
+        )
+    endif()
+    if(NOT MESA_LLVMPIPE)
+        target_include_directories(softpipe PRIVATE
+            "${PROJECT_BINARY_DIR}/src/gallium/drivers/softpipe"
+            "${PROJECT_SOURCE_DIR}/src/gallium/drivers/softpipe"
+            "${PROJECT_BINARY_DIR}/src/gallium/auxiliary"
+            "${PROJECT_SOURCE_DIR}/src/gallium/auxiliary"
+            "${PROJECT_SOURCE_DIR}/src/gallium/include"
+            "${PROJECT_BINARY_DIR}/include"
+            "${PROJECT_SOURCE_DIR}/include"
+            "${PROJECT_BINARY_DIR}/src"
+            "${PROJECT_SOURCE_DIR}/src"
+            "${PROJECT_BINARY_DIR}/src/compiler/nir"
+            "${PROJECT_SOURCE_DIR}/src/compiler/nir"
+            "${PROJECT_BINARY_DIR}/src/compiler"
+            "${PROJECT_SOURCE_DIR}/src/compiler"
+            "${PROJECT_BINARY_DIR}/src/util"
+            "${PROJECT_BINARY_DIR}/src/util/format"
+        )
+    endif()
+    if(MESA_V3D)
+        target_include_directories(softpipe PRIVATE
+            "${MESA_LIBERNT_INCLUDE_DIR}/libs/zlib"
+        )
+    endif()
+    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "riscv64")
+        target_compile_options(softpipe PRIVATE
+            "$<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden>"
+            "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_ALIGN_CHECK=0>"
+            "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_MEMORY_ACCESS=0>"
+            "$<$<COMPILE_LANGUAGE:C>:-Werror=pointer-arith>"
+            "$<$<COMPILE_LANGUAGE:C>:-Werror=vla>"
+            "$<$<COMPILE_LANGUAGE:C>:-Werror=gnu-empty-initializer>"
+            "$<$<COMPILE_LANGUAGE:C>:-Wgnu-pointer-arith>"
+        )
+    endif()
+endif()
+
 # vc4winsys
 if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "arm")
     add_library(vc4winsys STATIC EXCLUDE_FROM_ALL)
@@ -2004,6 +2081,11 @@ if(MESA_LLVMPIPE)
         "$<$<COMPILE_LANGUAGE:C>:-DGALLIUM_LLVMPIPE>"
     )
 endif()
+if(NOT MESA_LLVMPIPE)
+    target_compile_options(mesa_gallium PRIVATE
+        "$<$<COMPILE_LANGUAGE:C>:-DGALLIUM_SOFTPIPE>"
+    )
+endif()
 target_sources(mesa_gallium PRIVATE
     "${PROJECT_BINARY_DIR}/src/gallium/targets/wgl/gallium_wgl.def"
 )
@@ -2094,6 +2176,11 @@ if(MESA_LLVMPIPE)
         "llvmpipe"
         ${MESA_LLVM_LIBRARIES}
         "-pthread"
+    )
+endif()
+if(NOT MESA_LLVMPIPE)
+    target_link_libraries(mesa_gallium PRIVATE
+        "softpipe"
     )
 endif()
 if(MESA_LLVMPIPE)

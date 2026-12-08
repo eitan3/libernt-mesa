@@ -52,6 +52,12 @@ void APIENTRY ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,
                            D3D10DDI_HRENDERTARGETVIEW hRenderTargetView,
                            FLOAT pColorRGBA[4]);
 
+void ClearRenderTargetViewRects(D3D10DDI_HDEVICE hDevice,
+                                D3D10DDI_HRENDERTARGETVIEW hRenderTargetView,
+                                const FLOAT pColorRGBA[4],
+                                const D3D10_DDI_RECT *pRects,
+                                UINT NumRects);
+
 SIZE_T APIENTRY CalcPrivateDepthStencilViewSize(
    D3D10DDI_HDEVICE hDevice,
    __in const D3D10DDIARG_CREATEDEPTHSTENCILVIEW *pCreateDepthStencilView);
@@ -84,6 +90,14 @@ void APIENTRY CreateBlendState1(D3D10DDI_HDEVICE hDevice,
                       __in const D3D10_1_DDI_BLEND_DESC *pBlendDesc,
                       D3D10DDI_HBLENDSTATE hBlendState,
                       D3D10DDI_HRTBLENDSTATE hRTBlendState);
+
+SIZE_T APIENTRY CalcPrivateBlendStateSize11_1(D3D10DDI_HDEVICE hDevice,
+                                              __in const D3D11_1_DDI_BLEND_DESC *pBlendDesc);
+
+void APIENTRY CreateBlendState11_1(D3D10DDI_HDEVICE hDevice,
+                                   __in const D3D11_1_DDI_BLEND_DESC *pBlendDesc,
+                                   D3D10DDI_HBLENDSTATE hBlendState,
+                                   D3D10DDI_HRTBLENDSTATE hRTBlendState);
 
 void APIENTRY DestroyBlendState(D3D10DDI_HDEVICE hDevice, D3D10DDI_HBLENDSTATE hBlendState);
 

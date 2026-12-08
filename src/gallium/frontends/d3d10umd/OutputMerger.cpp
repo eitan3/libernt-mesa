@@ -173,26 +173,19 @@ DestroyRenderTargetView(D3D10DDI_HDEVICE hDevice,                       // IN
  * ----------------------------------------------------------------------
  */
 
-void APIENTRY
-ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
-                      D3D10DDI_HRENDERTARGETVIEW hRenderTargetView,  // IN
-                      FLOAT pColorRGBA[4])                           // IN
+static void
+ConvertClearColor(enum pipe_format format,          // IN
+                  const FLOAT pColorRGBA[4],        // IN
+                  union pipe_color_union &clear_color) // OUT
 {
-   LOG_ENTRYPOINT();
-
-   struct pipe_context *pipe = CastPipeContext(hDevice);
-   RenderTargetView *pRTView = CastRenderTargetView(hRenderTargetView);
-   struct pipe_surface *surface = CastPipeRenderTargetView(hRenderTargetView);
-   union pipe_color_union clear_color;
-
    /*
     * DX10 always uses float clear color but gallium does not.
     * Conversion should just be ordinary conversion. Actual clamping will
     * be done later but need to make sure values exceeding int/uint range
     * are handled correctly.
     */
-   if (util_format_is_pure_integer(surface->format)) {
-      if (util_format_is_pure_sint(surface->format)) {
+   if (util_format_is_pure_integer(format)) {
+      if (util_format_is_pure_sint(format)) {
          unsigned i;
          /* If only MIN_INT/UINT32 in c++ code would work... */
          int min_int32 = 0x80000000;
@@ -212,7 +205,7 @@ ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
          }
       }
       else {
-         assert(util_format_is_pure_uint(surface->format));
+         assert(util_format_is_pure_uint(format));
          unsigned i;
          unsigned max_uint32 = 0xffffffffU;
          for (i = 0; i < 4; i++) {
@@ -235,6 +228,23 @@ ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
       clear_color.f[2] = pColorRGBA[2];
       clear_color.f[3] = pColorRGBA[3];
    }
+
+}
+
+
+void APIENTRY
+ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
+                      D3D10DDI_HRENDERTARGETVIEW hRenderTargetView,  // IN
+                      FLOAT pColorRGBA[4])                           // IN
+{
+   LOG_ENTRYPOINT();
+
+   struct pipe_context *pipe = CastPipeContext(hDevice);
+   RenderTargetView *pRTView = CastRenderTargetView(hRenderTargetView);
+   struct pipe_surface *surface = CastPipeRenderTargetView(hRenderTargetView);
+   union pipe_color_union clear_color;
+
+   ConvertClearColor(surface->format, pColorRGBA, clear_color);
 
    if (surface->texture->target == PIPE_BUFFER) {
       union util_color packed;
@@ -263,6 +273,44 @@ ClearRenderTargetView(D3D10DDI_HDEVICE hDevice,                      // IN
                              pipe_surface_height(surface),
                              true);
 }
+
+
+#if SUPPORT_D3D11
+void
+ClearRenderTargetViewRects(D3D10DDI_HDEVICE hDevice,                      // IN
+                           D3D10DDI_HRENDERTARGETVIEW hRenderTargetView,  // IN
+                           const FLOAT pColorRGBA[4],                     // IN
+                           const D3D10_DDI_RECT *pRects,                  // IN
+                           UINT NumRects)                                 // IN
+{
+   struct pipe_context *pipe = CastPipeContext(hDevice);
+   struct pipe_surface *surface = CastPipeRenderTargetView(hRenderTargetView);
+   union pipe_color_union clear_color;
+
+   if (!NumRects || surface->texture->target == PIPE_BUFFER) {
+      /* TODO: clear only the rectangles' elements of a buffer render target view */
+      FLOAT color[4] = {pColorRGBA[0], pColorRGBA[1], pColorRGBA[2], pColorRGBA[3]};
+      ClearRenderTargetView(hDevice, hRenderTargetView, color);
+      return;
+   }
+
+   ConvertClearColor(surface->format, pColorRGBA, clear_color);
+   const LONG width = (LONG)pipe_surface_width(surface);
+   const LONG height = (LONG)pipe_surface_height(surface);
+   for (UINT i = 0; i < NumRects; ++i) {
+      const LONG left = CLAMP(pRects[i].left, 0, width);
+      const LONG top = CLAMP(pRects[i].top, 0, height);
+      const LONG right = CLAMP(pRects[i].right, 0, width);
+      const LONG bottom = CLAMP(pRects[i].bottom, 0, height);
+      if (right <= left || bottom <= top)
+         continue;
+      pipe->clear_render_target(pipe, surface, &clear_color,
+                                (unsigned)left, (unsigned)top,
+                                (unsigned)(right - left), (unsigned)(bottom - top),
+                                true);
+   }
+}
+#endif
 
 
 /*
@@ -642,21 +690,13 @@ CreateBlendState(D3D10DDI_HDEVICE hDevice,                     // IN
  * ----------------------------------------------------------------------
  */
 
-void APIENTRY
-CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
-                  __in const D3D10_1_DDI_BLEND_DESC *pBlendDesc,  // IN
-                  D3D10DDI_HBLENDSTATE hBlendState,             // IN
-                  D3D10DDI_HRTBLENDSTATE hRTBlendState)         // IN
+static void
+TranslateBlendDesc1(Device *pDevice,                              // IN
+                    const D3D10_1_DDI_BLEND_DESC *pBlendDesc,     // IN
+                    struct pipe_blend_state &state)               // OUT
 {
    unsigned i;
 
-   LOG_ENTRYPOINT();
-
-   Device *pDevice = CastDevice(hDevice);
-   struct pipe_context *pipe = pDevice->pipe;
-   BlendState *pBlendState = CastBlendState(hBlendState);
-
-   struct pipe_blend_state state;
    memset(&state, 0, sizeof state);
 
    state.alpha_to_coverage = pBlendDesc->AlphaToCoverageEnable;
@@ -686,9 +726,100 @@ CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
          state.rt[i].alpha_dst_factor = translateBlend(pDevice, pBlendDesc->RenderTarget[i].DestBlendAlpha);
       }
    }
+}
 
+
+void APIENTRY
+CreateBlendState1(D3D10DDI_HDEVICE hDevice,                     // IN
+                  __in const D3D10_1_DDI_BLEND_DESC *pBlendDesc,  // IN
+                  D3D10DDI_HBLENDSTATE hBlendState,             // IN
+                  D3D10DDI_HRTBLENDSTATE hRTBlendState)         // IN
+{
+   LOG_ENTRYPOINT();
+
+   Device *pDevice = CastDevice(hDevice);
+   struct pipe_context *pipe = pDevice->pipe;
+   BlendState *pBlendState = CastBlendState(hBlendState);
+   struct pipe_blend_state state;
+
+   TranslateBlendDesc1(pDevice, pBlendDesc, state);
    pBlendState->handle = pipe->create_blend_state(pipe, &state);
 }
+
+
+#if SUPPORT_D3D11
+SIZE_T APIENTRY
+CalcPrivateBlendStateSize11_1(D3D10DDI_HDEVICE hDevice,                   // IN
+                              __in const D3D11_1_DDI_BLEND_DESC *pBlendDesc) // IN
+{
+   return sizeof(BlendState);
+}
+
+
+static enum pipe_logicop
+translateLogicOp(D3D11_1_DDI_LOGIC_OP LogicOp)
+{
+   switch (LogicOp) {
+   case D3D11_1_DDI_LOGIC_OP_CLEAR:         return PIPE_LOGICOP_CLEAR;
+   case D3D11_1_DDI_LOGIC_OP_SET:           return PIPE_LOGICOP_SET;
+   case D3D11_1_DDI_LOGIC_OP_COPY:          return PIPE_LOGICOP_COPY;
+   case D3D11_1_DDI_LOGIC_OP_COPY_INVERTED: return PIPE_LOGICOP_COPY_INVERTED;
+   case D3D11_1_DDI_LOGIC_OP_NOOP:          return PIPE_LOGICOP_NOOP;
+   case D3D11_1_DDI_LOGIC_OP_INVERT:        return PIPE_LOGICOP_INVERT;
+   case D3D11_1_DDI_LOGIC_OP_AND:           return PIPE_LOGICOP_AND;
+   case D3D11_1_DDI_LOGIC_OP_NAND:          return PIPE_LOGICOP_NAND;
+   case D3D11_1_DDI_LOGIC_OP_OR:            return PIPE_LOGICOP_OR;
+   case D3D11_1_DDI_LOGIC_OP_NOR:           return PIPE_LOGICOP_NOR;
+   case D3D11_1_DDI_LOGIC_OP_XOR:           return PIPE_LOGICOP_XOR;
+   case D3D11_1_DDI_LOGIC_OP_EQUIV:         return PIPE_LOGICOP_EQUIV;
+   case D3D11_1_DDI_LOGIC_OP_AND_REVERSE:   return PIPE_LOGICOP_AND_REVERSE;
+   case D3D11_1_DDI_LOGIC_OP_AND_INVERTED:  return PIPE_LOGICOP_AND_INVERTED;
+   case D3D11_1_DDI_LOGIC_OP_OR_REVERSE:    return PIPE_LOGICOP_OR_REVERSE;
+   case D3D11_1_DDI_LOGIC_OP_OR_INVERTED:   return PIPE_LOGICOP_OR_INVERTED;
+   }
+   assert(0);
+   return PIPE_LOGICOP_COPY;
+}
+
+
+void APIENTRY
+CreateBlendState11_1(D3D10DDI_HDEVICE hDevice,                      // IN
+                     __in const D3D11_1_DDI_BLEND_DESC *pBlendDesc,  // IN
+                     D3D10DDI_HBLENDSTATE hBlendState,              // IN
+                     D3D10DDI_HRTBLENDSTATE hRTBlendState)          // IN
+{
+   LOG_ENTRYPOINT();
+
+   Device *pDevice = CastDevice(hDevice);
+   struct pipe_context *pipe = pDevice->pipe;
+   BlendState *pBlendState = CastBlendState(hBlendState);
+   D3D10_1_DDI_BLEND_DESC desc1;
+   struct pipe_blend_state state;
+
+   memset(&desc1, 0, sizeof desc1);
+   desc1.AlphaToCoverageEnable = pBlendDesc->AlphaToCoverageEnable;
+   desc1.IndependentBlendEnable = pBlendDesc->IndependentBlendEnable;
+   for (unsigned i = 0; i < D3D10_DDI_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
+      const D3D11_1_DDI_RENDER_TARGET_BLEND_DESC &rt = pBlendDesc->RenderTarget[i];
+      desc1.RenderTarget[i].BlendEnable = rt.BlendEnable;
+      desc1.RenderTarget[i].SrcBlend = rt.SrcBlend;
+      desc1.RenderTarget[i].DestBlend = rt.DestBlend;
+      desc1.RenderTarget[i].BlendOp = rt.BlendOp;
+      desc1.RenderTarget[i].SrcBlendAlpha = rt.SrcBlendAlpha;
+      desc1.RenderTarget[i].DestBlendAlpha = rt.DestBlendAlpha;
+      desc1.RenderTarget[i].BlendOpAlpha = rt.BlendOpAlpha;
+      desc1.RenderTarget[i].RenderTargetWriteMask = rt.RenderTargetWriteMask;
+   }
+
+   TranslateBlendDesc1(pDevice, &desc1, state);
+   /* The runtime accepts a logic op only on render target 0 with independent blending off. */
+   if (pBlendDesc->RenderTarget[0].LogicOpEnable) {
+      state.logicop_enable = 1;
+      state.logicop_func = translateLogicOp(pBlendDesc->RenderTarget[0].LogicOp);
+   }
+   pBlendState->handle = pipe->create_blend_state(pipe, &state);
+}
+#endif
 
 
 /*
@@ -775,6 +906,7 @@ SetBlendState(D3D10DDI_HDEVICE hDevice,      // IN
    pipe->set_blend_color(pipe, &color);
 
    pipe->set_sample_mask(pipe, SampleMask);
+   pDevice->sample_mask = SampleMask;
 }
 
 

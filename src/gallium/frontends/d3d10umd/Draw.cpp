@@ -42,6 +42,7 @@
 #include "tgsi/tgsi_scan.h"
 #include "util/u_draw.h"
 #include "util/u_prim.h"
+#include "util/u_framebuffer.h"
 #include "util/u_memory.h"
 
 static unsigned
@@ -162,7 +163,7 @@ ResolveRasterizerVariant(Device *pDevice)
    bool discard = false;
    unsigned clips = 0;
    void *handle;
-   void *(*variants)[PIPE_MAX_CLIP_PLANES + 1];
+   void *(*variants)[2][PIPE_MAX_CLIP_PLANES + 1];
    struct pipe_rasterizer_state state;
 
    if (last && (last->state.tokens || last->is_nir)) {
@@ -181,19 +182,48 @@ ResolveRasterizerVariant(Device *pDevice)
       state = pDevice->default_rasterizer_desc;
    }
 
-   if (discard || clips) {
-      if (!variants[discard][clips]) {
+   /* Triangles rasterize per sample on a multisampled target, and the sample
+    * mask applies to the single sample of any other target. */
+   const bool multisample = util_framebuffer_get_num_samples(&pDevice->fb) > 1 ||
+                            !(pDevice->sample_mask & 1);
+
+   if (multisample || discard || clips) {
+      if (!variants[multisample][discard][clips]) {
+         state.multisample = multisample;
          state.rasterizer_discard = discard;
          state.clip_plane_enable = (1u << clips) - 1;
-         variants[discard][clips] = pipe->create_rasterizer_state(pipe, &state);
+         variants[multisample][discard][clips] = pipe->create_rasterizer_state(pipe, &state);
       }
-      if (variants[discard][clips])
-         handle = variants[discard][clips];
+      if (variants[multisample][discard][clips])
+         handle = variants[multisample][discard][clips];
    }
 
    if (handle && handle != pDevice->bound_rasterizer_handle) {
       pipe->bind_rasterizer_state(pipe, handle);
       pDevice->bound_rasterizer_handle = handle;
+   }
+
+   if (pDevice->scissors_dirty) {
+      struct pipe_scissor_state states[PIPE_MAX_VIEWPORTS];
+      bool user = pDevice->bound_rasterizer && pDevice->bound_rasterizer->user_scissor;
+      unsigned count = MAX2(MAX2(pDevice->num_viewports, pDevice->num_scissors), 1u);
+
+      for (unsigned i = 0; i < count; ++i) {
+         states[i] = pDevice->viewport_scissors[i];
+         if (user) {
+            const struct pipe_scissor_state *u = &pDevice->user_scissors[i];
+            states[i].minx = MAX2(states[i].minx, u->minx);
+            states[i].miny = MAX2(states[i].miny, u->miny);
+            states[i].maxx = MIN2(states[i].maxx, u->maxx);
+            states[i].maxy = MIN2(states[i].maxy, u->maxy);
+            if (states[i].maxx < states[i].minx)
+               states[i].maxx = states[i].minx;
+            if (states[i].maxy < states[i].miny)
+               states[i].maxy = states[i].miny;
+         }
+      }
+      pipe->set_scissor_states(pipe, 0, count, states);
+      pDevice->scissors_dirty = false;
    }
 }
 
@@ -231,6 +261,10 @@ ResolveShaderResources(Device *pDevice, mesa_shader_stage stage,
             }
          }
          views[i] = srv ? srv->handle : NULL;
+         /* A minimum LOD past the resource's last mip clamps every level away: it reads as zero. */
+         if (srv && srv->resource && !srv->resource->buffer && srv->resource->resource &&
+             srv->resource->min_lod > (float)srv->resource->resource->last_level)
+            views[i] = NULL;
       }
    }
 

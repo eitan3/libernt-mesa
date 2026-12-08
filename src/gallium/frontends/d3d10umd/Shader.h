@@ -77,6 +77,12 @@ void APIENTRY VsSetShader(D3D10DDI_HDEVICE hDevice, D3D10DDI_HSHADER hShader);
 void APIENTRY VsSetShaderResources(
    D3D10DDI_HDEVICE hDevice, UINT Offset, UINT NumViews,
    __in_ecount (NumViews) const D3D10DDI_HSHADERRESOURCEVIEW *phShaderResourceViews);
+void APIENTRY VsSetConstantBuffers1(D3D10DDI_HDEVICE, UINT, UINT, const D3D10DDI_HRESOURCE *, const UINT *, const UINT *);
+void APIENTRY PsSetConstantBuffers1(D3D10DDI_HDEVICE, UINT, UINT, const D3D10DDI_HRESOURCE *, const UINT *, const UINT *);
+void APIENTRY GsSetConstantBuffers1(D3D10DDI_HDEVICE, UINT, UINT, const D3D10DDI_HRESOURCE *, const UINT *, const UINT *);
+void APIENTRY HsSetConstantBuffers1(D3D10DDI_HDEVICE, UINT, UINT, const D3D10DDI_HRESOURCE *, const UINT *, const UINT *);
+void APIENTRY DsSetConstantBuffers1(D3D10DDI_HDEVICE, UINT, UINT, const D3D10DDI_HRESOURCE *, const UINT *, const UINT *);
+void APIENTRY CsSetConstantBuffers1(D3D10DDI_HDEVICE, UINT, UINT, const D3D10DDI_HRESOURCE *, const UINT *, const UINT *);
 void APIENTRY VsSetConstantBuffers(D3D10DDI_HDEVICE hDevice, UINT StartBuffer, UINT NumBuffers,
                           __in_ecount (NumBuffers) const D3D10DDI_HRESOURCE *phBuffers);
 

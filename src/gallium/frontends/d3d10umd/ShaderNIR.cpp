@@ -32,6 +32,7 @@
 #define TAG_PCSG_CHUNK DXBC_TAG('P', 'C', 'S', 'G')
 #define TAG_SHDR_CHUNK DXBC_TAG('S', 'H', 'D', 'R')
 #define TAG_SHEX_CHUNK DXBC_TAG('S', 'H', 'E', 'X')
+#define TAG_DXIL_CHUNK DXBC_TAG('D', 'X', 'I', 'L')
 
 #ifndef D3D11_SB_GLOBAL_FLAG_ENABLE_DOUBLE_PRECISION_FLOAT_OPS
 #define D3D11_SB_GLOBAL_FLAG_ENABLE_DOUBLE_PRECISION_FLOAT_OPS (1u << 12)
@@ -389,7 +390,7 @@ fallback_image_format_for_var(const nir_variable *var)
 static bool
 lower_vk_resources_cb(nir_builder *b, nir_instr *instr, void *data)
 {
-   (void)data;
+   const unsigned uav_counter_image_base = *static_cast<const unsigned *>(data);
    if (instr->type != nir_instr_type_intrinsic)
       return false;
 
@@ -432,7 +433,7 @@ lower_vk_resources_cb(nir_builder *b, nir_instr *instr, void *data)
       nir_def *arr_off = deref_array_offset(b, deref, &var);
       unsigned base = var->data.binding;
       if (var->data.descriptor_set == D3D10UMD_DESC_SET_UAV_COUNTER)
-         base += D3D10UMD_UAV_COUNTER_IMAGE_BASE;
+         base += uav_counter_image_base;
       if (nir_intrinsic_has_format(intrin) &&
           nir_intrinsic_format(intrin) == PIPE_FORMAT_NONE) {
          nir_intrinsic_set_format(intrin, fallback_image_format_for_var(var));
@@ -517,6 +518,12 @@ static const struct vkd3d_shader_compile_option shader_nir_compile_options[] = {
 };
 
 bool
+ShaderNIRIsDxil(const UINT *pShaderCode)
+{
+   return pShaderCode && pShaderCode[1] >= 6 && pShaderCode[2] == TAG_DXIL_CHUNK;
+}
+
+bool
 ShaderNIRWrapDxbc(const UINT *pShaderCode,
                   mesa_shader_stage stage,
                   const D3D10DDIARG_SIGNATURE_ENTRY *in_entries, UINT in_count,
@@ -532,9 +539,10 @@ ShaderNIRWrapDxbc(const UINT *pShaderCode,
    const UINT prog_type = (ver >> 16) & 0xffffu;
    const UINT major = (ver >> 4) & 0xfu;
 
+   const bool dxil = ShaderNIRIsDxil(pShaderCode);
    const PsSystemOutputScan ps_scan =
-      (prog_type == 0u) ? scan_ps_system_outputs(pShaderCode)
-                        : PsSystemOutputScan{ VKD3D_SHADER_SV_DEPTH, false };
+      (prog_type == 0u && !dxil) ? scan_ps_system_outputs(pShaderCode)
+                                 : PsSystemOutputScan{ VKD3D_SHADER_SV_DEPTH, false };
 
    std::vector<uint8_t> isgn_buf, osgn_buf, pcsg_buf;
    struct vkd3d_shader_dxbc_section_desc sections[4];
@@ -563,7 +571,7 @@ ShaderNIRWrapDxbc(const UINT *pShaderCode,
       }
    }
 
-   sections[num_sections].tag = (major >= 5u) ? TAG_SHEX_CHUNK : TAG_SHDR_CHUNK;
+   sections[num_sections].tag = dxil ? TAG_DXIL_CHUNK : (major >= 5u) ? TAG_SHEX_CHUNK : TAG_SHDR_CHUNK;
    sections[num_sections].data.code = pShaderCode;
    sections[num_sections].data.size = (size_t)pShaderCode[1] * sizeof(UINT);
    ++num_sections;
@@ -677,7 +685,8 @@ ShaderNIRFromSpirv(struct pipe_screen *screen,
                    mesa_shader_stage stage,
                    const struct vkd3d_shader_code *spirv,
                    uint8_t vs_input_driver_loc[PIPE_MAX_ATTRIBS],
-                   unsigned *num_vs_inputs)
+                   unsigned *num_vs_inputs,
+                   unsigned uav_counter_image_base)
 {
    struct spirv_to_nir_options vtn_opts = {};
    vtn_opts.environment = NIR_SPIRV_VULKAN;
@@ -740,7 +749,7 @@ ShaderNIRFromSpirv(struct pipe_screen *screen,
             nir_address_format_32bit_index_offset);
 
    NIR_PASS(_, nir, nir_shader_instructions_pass, lower_vk_resources_cb,
-            nir_metadata_control_flow, NULL);
+            nir_metadata_control_flow, &uav_counter_image_base);
 
    NIR_PASS(_, nir, nir_lower_samplers);
 
@@ -814,9 +823,9 @@ ShaderNIRFinalize(struct pipe_screen *screen,
                   nir_shader *nir,
                   unsigned num_textures,
                   uint32_t samplers_mask,
-                  uint32_t images_mask,
-                  uint32_t image_buffers_mask,
-                  uint32_t msaa_images_mask,
+                  uint64_t images_mask,
+                  uint64_t image_buffers_mask,
+                  uint64_t msaa_images_mask,
                   unsigned num_ubos)
 {
    if (screen->finalize_nir)
@@ -835,10 +844,13 @@ ShaderNIRFinalize(struct pipe_screen *screen,
    BITSET_ZERO(nir->info.images_used);
    BITSET_ZERO(nir->info.image_buffers);
    BITSET_ZERO(nir->info.msaa_images);
-   nir->info.images_used[0] = images_mask;
-   nir->info.image_buffers[0] = image_buffers_mask;
-   nir->info.msaa_images[0] = msaa_images_mask;
-   nir->info.num_images = util_last_bit(images_mask);
+   nir->info.images_used[0] = (BITSET_WORD)images_mask;
+   nir->info.images_used[1] = (BITSET_WORD)(images_mask >> 32);
+   nir->info.image_buffers[0] = (BITSET_WORD)image_buffers_mask;
+   nir->info.image_buffers[1] = (BITSET_WORD)(image_buffers_mask >> 32);
+   nir->info.msaa_images[0] = (BITSET_WORD)msaa_images_mask;
+   nir->info.msaa_images[1] = (BITSET_WORD)(msaa_images_mask >> 32);
+   nir->info.num_images = util_last_bit64(images_mask);
    nir->info.num_ubos = num_ubos;
    if (images_mask)
       nir->info.writes_memory = true;
@@ -984,7 +996,7 @@ ShaderCompileNIR(Device *pDevice,
       return false;
 
    nir_shader *nir = ShaderNIRFromSpirv(pDevice->screen, stage, &spirv,
-                                        pShader->vs_input_driver_loc, &pShader->num_vs_inputs);
+                                        pShader->vs_input_driver_loc, &pShader->num_vs_inputs, D3D10UMD_UAV_COUNTER_IMAGE_BASE);
    vkd3d_shader_free_shader_code(&spirv);
    if (!nir)
       return false;

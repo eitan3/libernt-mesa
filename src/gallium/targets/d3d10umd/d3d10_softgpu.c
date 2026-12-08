@@ -53,6 +53,15 @@ struct softgpu_sw_displaytarget
    struct softgpu_sw_displaytarget *next;
 };
 
+struct softgpu_user_resource
+{
+   struct pipe_resource *resource;
+   D3DKMT_HANDLE allocation;
+   HANDLE runtime_resource;
+   bool owner;
+   struct softgpu_user_resource *next;
+};
+
 struct softgpu_d3d_pending
 {
    bool active;
@@ -74,6 +83,7 @@ struct softgpu_d3d_winsys
    mtx_t lock;
    struct softgpu_d3d_pending pending;
    struct softgpu_sw_displaytarget *dt_list;
+   struct softgpu_user_resource *user_list;
    struct softgpu_d3d_winsys *next;
 };
 
@@ -658,6 +668,197 @@ d3d10_finish_present(struct pipe_context *pipe)
       ws->present_flushed = true;
 }
 
+static bool
+softgpu_needs_user_memory(const struct pipe_resource *templ)
+{
+   return templ->target != PIPE_TEXTURE_2D || templ->last_level != 0 ||
+          templ->array_size != 1 || templ->depth0 != 1 || templ->nr_samples > 1;
+}
+
+static void
+softgpu_release_user_allocation(struct softgpu_d3d_winsys *ws,
+                                D3DKMT_HANDLE allocation,
+                                HANDLE runtime_resource,
+                                bool owner)
+{
+   if (allocation && ws->callbacks.pfnUnlockCb) {
+      D3DDDICB_UNLOCK unlock_args;
+      memset(&unlock_args, 0, sizeof(unlock_args));
+      unlock_args.NumAllocations = 1;
+      unlock_args.phAllocations = &allocation;
+      (void)ws->callbacks.pfnUnlockCb(ws->runtime_device, &unlock_args);
+   }
+   if (owner && runtime_resource && ws->callbacks.pfnDeallocateCb) {
+      D3DDDICB_DEALLOCATE dealloc_args;
+      memset(&dealloc_args, 0, sizeof(dealloc_args));
+      dealloc_args.hResource = runtime_resource;
+      (void)ws->callbacks.pfnDeallocateCb(ws->runtime_device, &dealloc_args);
+   }
+}
+
+static struct pipe_resource *
+softgpu_wrap_user_allocation(struct softgpu_d3d_winsys *ws,
+                             struct pipe_screen *screen,
+                             const struct pipe_resource *templ,
+                             D3DKMT_HANDLE allocation,
+                             HANDLE runtime_resource,
+                             uint64_t byte_size,
+                             bool owner)
+{
+   struct softgpu_user_resource *entry;
+   struct pipe_resource *resource;
+   D3DDDICB_LOCK lock_args;
+   HRESULT hr;
+
+   entry = CALLOC_STRUCT(softgpu_user_resource);
+   if (!entry)
+      return NULL;
+
+   memset(&lock_args, 0, sizeof(lock_args));
+   lock_args.hAllocation = allocation;
+   lock_args.Flags.IgnoreSync = 1;
+   hr = ws->callbacks.pfnLockCb(ws->runtime_device, &lock_args);
+   if (FAILED(hr) || !lock_args.pData) {
+      FREE(entry);
+      return NULL;
+   }
+
+   resource = screen->resource_from_user_memory(screen, templ, lock_args.pData);
+   if (!resource) {
+      softgpu_release_user_allocation(ws, allocation, NULL, false);
+      FREE(entry);
+      return NULL;
+   }
+   if (owner)
+      memset(lock_args.pData, 0, (size_t)byte_size);
+
+   entry->resource = resource;
+   entry->allocation = allocation;
+   entry->runtime_resource = runtime_resource;
+   entry->owner = owner;
+   mtx_lock(&ws->lock);
+   entry->next = ws->user_list;
+   ws->user_list = entry;
+   mtx_unlock(&ws->lock);
+   return resource;
+}
+
+static bool
+softgpu_user_layout_size(struct pipe_screen *screen,
+                         const struct pipe_resource *templ,
+                         uint64_t *size_out)
+{
+   struct pipe_resource *probe;
+   uint64_t size = 0;
+
+   *size_out = 0;
+   if (!screen->resource_create_unbacked || !screen->resource_from_user_memory)
+      return false;
+   probe = screen->resource_create_unbacked(screen, templ, &size);
+   if (!probe)
+      return false;
+   pipe_resource_reference(&probe, NULL);
+   if (!size || size > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE)
+      return false;
+   *size_out = size;
+   return true;
+}
+
+static struct pipe_resource *
+softgpu_create_user_resource(struct softgpu_d3d_winsys *ws,
+                             struct pipe_screen *screen,
+                             const struct pipe_resource *templ,
+                             const D3D10GalliumResourceDesc *desc,
+                             HANDLE runtime_resource,
+                             D3DKMT_HANDLE *allocation_out)
+{
+   struct pipe_resource layout = *templ;
+   SOFTGPU_SWD3D_ALLOCATION_DATA sw_priv;
+   D3DDDI_ALLOCATIONINFO alloc_info;
+   D3DDDICB_ALLOCATE allocate;
+   struct pipe_resource *resource;
+   uint64_t size;
+   HRESULT hr;
+
+   if (!ws->has_kmt || !runtime_resource)
+      return NULL;
+   layout.bind &= ~PIPE_BIND_SHARED;
+   if (!softgpu_user_layout_size(screen, &layout, &size))
+      return NULL;
+
+   memset(&sw_priv, 0, sizeof(sw_priv));
+   sw_priv.Width = desc->Width;
+   sw_priv.Height = desc->Height ? desc->Height : 1;
+   sw_priv.BitsPerPixel = util_format_get_blocksizebits(templ->format);
+   sw_priv.Magic = SOFTGPU_SWD3D_ALLOCATION_MAGIC;
+   sw_priv.Version = SOFTGPU_SWD3D_ALLOCATION_VERSION;
+   sw_priv.ByteSize = (ULONG)size;
+   sw_priv.Stride = templ->target == PIPE_BUFFER ? (ULONG)size :
+                    util_format_get_stride(templ->format, templ->width0);
+   sw_priv.ResourceDimension = (ULONG)desc->ResourceDimension;
+   sw_priv.Usage = desc->Usage;
+   sw_priv.BindFlags = desc->BindFlags;
+   sw_priv.MapFlags = desc->MapFlags;
+   sw_priv.MiscFlags = desc->MiscFlags;
+   sw_priv.Format = (ULONG)desc->Format;
+   sw_priv.SampleCount = desc->SampleDesc.Count ? desc->SampleDesc.Count : 1;
+   sw_priv.SampleQuality = desc->SampleDesc.Quality;
+   sw_priv.MipLevels = desc->MipLevels ? desc->MipLevels : 1;
+   sw_priv.ArraySize = desc->ArraySize ? desc->ArraySize : 1;
+   sw_priv.Depth = desc->Depth ? desc->Depth : 1;
+   if (!sw_priv.Width || !sw_priv.Stride)
+      return NULL;
+
+   memset(&alloc_info, 0, sizeof(alloc_info));
+   memset(&allocate, 0, sizeof(allocate));
+   alloc_info.pPrivateDriverData = &sw_priv;
+   alloc_info.PrivateDriverDataSize = sizeof(sw_priv);
+   alloc_info.VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+   allocate.hResource = runtime_resource;
+   allocate.NumAllocations = 1;
+   allocate.pAllocationInfo = &alloc_info;
+   hr = ws->callbacks.pfnAllocateCb(ws->runtime_device, &allocate);
+   if (FAILED(hr) || !alloc_info.hAllocation)
+      return NULL;
+
+   resource = softgpu_wrap_user_allocation(ws, screen, &layout, alloc_info.hAllocation,
+                                           runtime_resource, size, true);
+   if (!resource) {
+      softgpu_release_user_allocation(ws, 0, runtime_resource, true);
+      return NULL;
+   }
+   *allocation_out = alloc_info.hAllocation;
+   return resource;
+}
+
+static bool
+softgpu_resource_too_large(const struct pipe_resource *templ)
+{
+   const uint64_t mb = 1024ull * 1024ull;
+   MEMORYSTATUSEX status;
+   uint64_t bytes, limit;
+
+   bytes = (uint64_t)util_format_get_nblocksx(templ->format, templ->width0) *
+           util_format_get_nblocksy(templ->format, templ->height0) *
+           templ->depth0 * MAX2(templ->array_size, 1) *
+           MAX2(templ->nr_samples, 1) * util_format_get_blocksize(templ->format);
+   if (templ->last_level)
+      bytes += bytes / 3;
+   if (bytes <= D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * mb)
+      return false;
+
+   /* The software adapter's video memory is system memory: resources above
+    * max(128 MB, 1/4 of it), clamped to 2048 MB, may fail with E_OUTOFMEMORY. */
+   memset(&status, 0, sizeof(status));
+   status.dwLength = sizeof(status);
+   if (!GlobalMemoryStatusEx(&status))
+      return false;
+   limit = (uint64_t)(status.ullTotalPhys * D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_B_TERM);
+   limit = MAX2(limit, D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM * mb);
+   limit = MIN2(limit, D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM * mb);
+   return bytes > limit;
+}
+
 struct pipe_resource *
 d3d10_create_resource(struct pipe_screen *screen,
                       const struct pipe_resource *templ,
@@ -673,18 +874,31 @@ d3d10_create_resource(struct pipe_screen *screen,
       *allocation = 0;
    if (!screen || !templ || !desc)
       return NULL;
+   if (softgpu_resource_too_large(templ))
+      return NULL;
 
    needs_kmt = desc->Primary ||
                (templ->bind & (PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT | PIPE_BIND_SHARED)) != 0;
    if (!needs_kmt)
       return screen->resource_create(screen, templ);
 
-   if (templ->target != PIPE_TEXTURE_2D || templ->last_level != 0 ||
-       templ->array_size != 1 || templ->depth0 != 1 || templ->nr_samples > 1)
-      return NULL;
-
    ws = softgpu_winsys_from_screen(screen);
    if (!ws)
+      return NULL;
+   if (!desc->Primary &&
+       (templ->bind & (PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT)) == 0 &&
+       softgpu_needs_user_memory(templ)) {
+      D3DKMT_HANDLE user_allocation = 0;
+      resource = softgpu_create_user_resource(ws, screen, templ, desc,
+                                              (HANDLE)runtime_resource,
+                                              &user_allocation);
+      if (resource && allocation)
+         *allocation = user_allocation;
+      return resource;
+   }
+
+   if (templ->target != PIPE_TEXTURE_2D || templ->last_level != 0 ||
+       templ->array_size != 1 || templ->depth0 != 1 || templ->nr_samples > 1)
       return NULL;
 
    mtx_lock(&ws->lock);
@@ -823,8 +1037,6 @@ d3d10_open_resource(struct pipe_screen *screen,
    if (allocation_out)
       *allocation_out = 0;
    if (!screen || !templ || !runtime_resource ||
-       templ->target != PIPE_TEXTURE_2D || templ->last_level != 0 ||
-       templ->array_size != 1 || templ->depth0 != 1 || templ->nr_samples > 1 ||
        !softgpu_parse_open_data(open_resource, &parsed, &stride, &byte_size))
       return NULL;
 
@@ -833,6 +1045,19 @@ d3d10_open_resource(struct pipe_screen *screen,
       return NULL;
 
    allocation = open_resource->pOpenAllocationInfo[0].hAllocation;
+   if (softgpu_needs_user_memory(templ)) {
+      struct pipe_resource layout = *templ;
+      uint64_t size;
+
+      layout.bind &= ~PIPE_BIND_SHARED;
+      if (!softgpu_user_layout_size(screen, &layout, &size) || size > byte_size)
+         return NULL;
+      resource = softgpu_wrap_user_allocation(ws, screen, &layout, allocation,
+                                              NULL, size, false);
+      if (resource && allocation_out)
+         *allocation_out = allocation;
+      return resource;
+   }
    memset(&whandle, 0, sizeof(whandle));
    whandle.type = WINSYS_HANDLE_TYPE_KMS;
    whandle.handle = (HANDLE)(uintptr_t)allocation;
@@ -938,4 +1163,46 @@ d3d10_rotate_resource_identities(struct pipe_context *pipe,
 
    mtx_unlock(&ws->lock);
    return true;
+}
+
+void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource);
+
+void
+d3d10_destroy_resource(struct pipe_context *pipe,
+                       struct pipe_resource *resource)
+{
+   struct softgpu_d3d_winsys *ws;
+   struct softgpu_user_resource **link;
+   struct softgpu_user_resource *entry = NULL;
+   struct pipe_fence_handle *fence = NULL;
+
+   if (!pipe || !pipe->screen || !resource)
+      return;
+   ws = softgpu_winsys_from_screen(pipe->screen);
+   if (!ws)
+      return;
+
+   mtx_lock(&ws->lock);
+   for (link = &ws->user_list; *link != NULL; link = &(*link)->next) {
+      if ((*link)->resource == resource) {
+         entry = *link;
+         *link = entry->next;
+         break;
+      }
+   }
+   mtx_unlock(&ws->lock);
+   if (!entry)
+      return;
+
+   /* Queued rendering may still read or write the allocation. */
+   pipe->flush(pipe, &fence, 0);
+   if (fence) {
+      if (pipe->screen->fence_finish)
+         (void)pipe->screen->fence_finish(pipe->screen, NULL, fence, OS_TIMEOUT_INFINITE);
+      pipe->screen->fence_reference(pipe->screen, &fence, NULL);
+   }
+   softgpu_release_user_allocation(ws, entry->allocation, entry->runtime_resource, entry->owner);
+   FREE(entry);
 }

@@ -12,6 +12,7 @@
 #include "cso_cache/cso_context.h"
 #include "util/format/u_format.h"
 #include "util/u_inlines.h"
+#include "util/u_framebuffer.h"
 #include "util/u_math.h"
 #include "util/u_memory.h"
 #include "util/u_upload_mgr.h"
@@ -850,6 +851,7 @@ struct sgd12_exec_state
    struct sgd12_query_heap *active_query_heap = NULL;
    unsigned active_query_index = 0;
    bool gfx_dirty = true;
+   int rs_multisample = -1;
 };
 
 static enum mesa_prim
@@ -898,7 +900,7 @@ sgd12_bind_stage_resources(struct sgd12_exec_state *st, struct sgd12_shader *sha
    unsigned num_srvs = 0;
    void *samplers[SGD12_MAX_SAMPLERS] = {};
    unsigned num_samplers = 0;
-   struct pipe_image_view images[SGD12_MAX_UAVS * 2] = {};
+   struct pipe_image_view images[PIPE_MAX_SHADER_IMAGES] = {};
    unsigned num_images = 0;
 
    for (const struct sgd12_binding &b : shader->bindings) {
@@ -1014,8 +1016,9 @@ sgd12_bind_stage_resources(struct sgd12_exec_state *st, struct sgd12_shader *sha
                                                  (uint64_t)(b.table_offset + k) * SGD12_DESCRIPTOR_SIZE));
                if (d && d->type == SGD12_DESC_VIEW && d->view) {
                   images[slot] = d->view->image;
-                  if (d->view->counter && d->view->counter->pipe) {
-                     const unsigned cslot = D3D10UMD_UAV_COUNTER_IMAGE_BASE + slot;
+                  if (b.counter != ~0u && d->view->counter && d->view->counter->pipe) {
+                     const unsigned cslot = shader->counter_base + b.counter + k;
+                     assert(cslot < PIPE_MAX_SHADER_IMAGES);
                      images[cslot].resource = d->view->counter->pipe;
                      images[cslot].format = PIPE_FORMAT_R32_UINT;
                      images[cslot].access = PIPE_IMAGE_ACCESS_READ_WRITE;
@@ -1050,13 +1053,21 @@ sgd12_prepare_graphics(struct sgd12_exec_state *st)
    if (!pso)
       return;
 
+   /* Triangles rasterize per sample on a multisampled target, and the sample
+    * mask applies to the single sample of any other target. */
+   const int multisample = util_framebuffer_get_num_samples(&st->fb) > 1 || !(pso->sample_mask & 1);
+   if (pso->rasterizer && (st->gfx_dirty || multisample != st->rs_multisample)) {
+      struct pipe_rasterizer_state rs = pso->rasterizer->state;
+      rs.multisample = multisample;
+      cso_set_rasterizer(cso, &rs);
+      st->rs_multisample = multisample;
+   }
+
    if (st->gfx_dirty) {
       if (pso->blend)
          cso_set_blend(cso, &pso->blend->state);
       if (pso->depth_stencil)
          cso_set_depth_stencil_alpha(cso, &pso->depth_stencil->state);
-      if (pso->rasterizer)
-         cso_set_rasterizer(cso, &pso->rasterizer->state);
       pipe->set_sample_mask(pipe, pso->sample_mask);
       pipe->set_blend_color(pipe, &st->blend_color);
       pipe->set_stencil_ref(pipe, st->stencil_ref);
@@ -1483,6 +1494,8 @@ sgd12_execute_stream(struct sgd12_exec_state *st, const uint8_t *data, size_t si
       case SGD12_CMD_CLEAR_RTV: {
          struct sgd12_clear_rtv_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          if (!c.view || !c.view->surface.texture)
             break;
          union pipe_color_union col;
@@ -1507,6 +1520,8 @@ sgd12_execute_stream(struct sgd12_exec_state *st, const uint8_t *data, size_t si
       case SGD12_CMD_CLEAR_DSV: {
          struct sgd12_clear_dsv_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          if (!c.view || !c.view->surface.texture)
             break;
          unsigned pflags = 0;
@@ -1536,6 +1551,8 @@ sgd12_execute_stream(struct sgd12_exec_state *st, const uint8_t *data, size_t si
       case SGD12_CMD_CLEAR_UAV_FLOAT: {
          struct sgd12_clear_uav_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          if (!c.view || !c.view->image.resource)
             break;
          if (c.view->image.resource->target == PIPE_BUFFER) {
@@ -1658,6 +1675,8 @@ sgd12_execute_stream(struct sgd12_exec_state *st, const uint8_t *data, size_t si
       case SGD12_CMD_COPY_BUFFER: {
          struct sgd12_copy_buf_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          if (c.dst && c.src && c.dst->cpu && c.src->cpu && c.bytes &&
              c.dst_off + c.bytes <= c.dst->size && c.src_off + c.bytes <= c.src->size) {
             memmove(c.dst->cpu + c.dst_off, c.src->cpu + c.src_off, (size_t)c.bytes);
@@ -1667,12 +1686,16 @@ sgd12_execute_stream(struct sgd12_exec_state *st, const uint8_t *data, size_t si
       case SGD12_CMD_COPY_TEXTURE: {
          struct sgd12_copy_tex_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          sgd12_do_copy_texture(st, &c);
          break;
       }
       case SGD12_CMD_COPY_RESOURCE: {
          struct sgd12_copy_res_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          if (!c.dst || !c.src || !c.dst->pipe || !c.src->pipe)
             break;
          if (c.dst->type == D3D12DDI_RT_BUFFER && c.src->type == D3D12DDI_RT_BUFFER) {
@@ -1695,6 +1718,8 @@ sgd12_execute_stream(struct sgd12_exec_state *st, const uint8_t *data, size_t si
       case SGD12_CMD_RESOLVE: {
          struct sgd12_resolve_cmd c;
          memcpy(&c, payload, sizeof(c));
+         if (sgd12_predicated_out(st))
+            break;
          if (!c.dst || !c.src || !c.dst->pipe || !c.src->pipe)
             break;
          const unsigned dst_mip = c.dst_sub % MAX2(c.dst->mip_levels, 1u);
@@ -1823,6 +1848,6 @@ sgd12_execute_buffer(struct sgd12_queue *queue, const uint8_t *data, size_t size
       queue->pipe->set_sampler_views(queue->pipe, (mesa_shader_stage)s, 0, 0, SGD12_MAX_SRVS, NULL);
       queue->pipe->bind_sampler_states(queue->pipe, (mesa_shader_stage)s, 0, 0, NULL);
       if (queue->pipe->set_shader_images)
-         queue->pipe->set_shader_images(queue->pipe, (mesa_shader_stage)s, 0, 0, SGD12_MAX_UAVS * 2, NULL);
+         queue->pipe->set_shader_images(queue->pipe, (mesa_shader_stage)s, 0, 0, PIPE_MAX_SHADER_IMAGES, NULL);
    }
 }

@@ -1199,14 +1199,8 @@ llvmpipe_is_resource_referenced(struct pipe_context *pipe,
                                 unsigned level)
 {
    struct llvmpipe_context *llvmpipe = llvmpipe_context(pipe);
-   if (!(presource->bind & (PIPE_BIND_DEPTH_STENCIL |
-                            PIPE_BIND_RENDER_TARGET |
-                            PIPE_BIND_SAMPLER_VIEW |
-                            PIPE_BIND_CONSTANT_BUFFER |
-                            PIPE_BIND_SHADER_BUFFER |
-                            PIPE_BIND_SHADER_IMAGE)))
-      return LP_UNREFERENCED;
 
+   /* A blit renders into a resource whatever its bind flags. */
    return lp_setup_is_resource_referenced(llvmpipe->setup, presource);
 }
 

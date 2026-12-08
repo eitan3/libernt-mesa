@@ -116,7 +116,11 @@ lp_setup_get_empty_scene(struct lp_setup_context *setup)
 
    /* XXX: doing that here is ugly... */
    setup->scene->fb_max_samples = util_framebuffer_get_num_samples(&setup->fb);
-   if (setup->scene->fb_max_samples == 4) {
+   if (setup->scene->fb_max_samples == 1) {
+      /* Multisample rasterization of a single-sample target samples the pixel center. */
+      setup->scene->fixed_sample_pos[0][0] = FIXED_ONE / 2;
+      setup->scene->fixed_sample_pos[0][1] = FIXED_ONE / 2;
+   } else if (setup->scene->fb_max_samples == 4) {
       if (setup->sample_locations_enabled) {
          for (unsigned i = 0; i < 4; i++) {
             setup->scene->fixed_sample_pos[i][0] = (setup->sample_locations[i] & 0xF) << (FIXED_ORDER - 4);

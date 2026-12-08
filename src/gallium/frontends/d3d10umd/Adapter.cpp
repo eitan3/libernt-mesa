@@ -119,6 +119,7 @@ OpenAdapter10(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
 #if SUPPORT_D3D11
    case D3D11_0_DDI_INTERFACE_VERSION:
    case D3D11_0_7_DDI_INTERFACE_VERSION:
+   case D3D11_1_DDI_INTERFACE_VERSION:
 #endif
       break;
    default:
@@ -146,6 +147,7 @@ SupportedDDIInterfaceVersions[] = {
 #if SUPPORT_D3D11
    D3D11_0_DDI_SUPPORTED,
    D3D11_0_7_DDI_SUPPORTED,
+   D3D11_1_DDI_SUPPORTED,
 #endif
 };
 
@@ -228,6 +230,13 @@ GetCaps(D3D10DDI_HADAPTER hAdapter,
    } else if (pData->Type == D3D11DDICAPS_THREADING) {
       if (pData->DataSize < sizeof(D3D11DDI_THREADING_CAPS))
          return E_INVALIDARG;
+   } else if (pData->Type == D3D11_1DDICAPS_D3D11_OPTIONS) {
+      if (pData->DataSize < sizeof(D3D11_1DDI_D3D11_OPTIONS_DATA))
+         return E_INVALIDARG;
+
+      D3D11_1DDI_D3D11_OPTIONS_DATA *options =
+         static_cast<D3D11_1DDI_D3D11_OPTIONS_DATA *>(pData->pData);
+      options->OutputMergerLogicOp = TRUE;
    }
 
    return S_OK;

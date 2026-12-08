@@ -9,6 +9,7 @@
 #include "Format.h"
 
 #include "util/u_memory.h"
+#include "util/format/u_format.h"
 
 void
 sgd12_set_error(struct sgd12_device *device, HRESULT hr)
@@ -57,13 +58,14 @@ sgd12_get_caps(D3D12DDI_HADAPTER adapter, const D3D12DDIARG_GETCAPS *caps)
 
    switch (caps->Type) {
    case D3D12DDICAPS_TYPE_3DPIPELINESUPPORT: {
-      D3D12DDI_3DPIPELINELEVEL level = D3D12DDI_3DPIPELINELEVEL_11_0;
+      D3D12DDI_3DPIPELINELEVEL level = D3D12DDI_3DPIPELINELEVEL_11_1;
       return sgd12_copy_caps(caps, &level, sizeof(level));
    }
    case D3D12DDICAPS_TYPE_D3D12_OPTIONS: {
       D3D12DDI_D3D12_OPTIONS_DATA_0089 options = {};
       options.ResourceBindingTier = D3D12DDI_RESOURCE_BINDING_TIER_1;
       options.ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_2;
+      options.OutputMergerLogicOp = TRUE;
       options.WriteBufferImmediateQueueFlags = static_cast<D3D12DDI_COMMAND_QUEUE_FLAGS>(
          D3D12DDI_COMMAND_QUEUE_FLAG_3D | D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE | D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
       options.CopyQueueTimestampQueriesSupported = TRUE;
@@ -100,10 +102,16 @@ sgd12_get_caps(D3D12DDI_HADAPTER adapter, const D3D12DDIARG_GETCAPS *caps)
       D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 *models = static_cast<D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 *>(caps->pData);
       if (!models->pNumShaderModelsSupported)
          return E_INVALIDARG;
-      /* TODO: report shader model 6 once DXIL from dxilconv runs through vkd3d-shader reliably */
-      if (models->pShaderModelsSupported && *models->pNumShaderModelsSupported)
-         models->pShaderModelsSupported[0] = D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011;
-      *models->pNumShaderModelsSupported = 1;
+      static const D3D12DDI_SHADER_MODEL supported[] = {
+         D3D12DDI_SHADER_MODEL_5_1_RELEASE_0011,
+         D3D12DDI_SHADER_MODEL_6_0_RELEASE_0011,
+      };
+      if (models->pShaderModelsSupported) {
+         const UINT count = MIN2(*models->pNumShaderModelsSupported, (UINT)ARRAY_SIZE(supported));
+         for (UINT i = 0; i < count; ++i)
+            models->pShaderModelsSupported[i] = supported[i];
+      }
+      *models->pNumShaderModelsSupported = ARRAY_SIZE(supported);
       return S_OK;
    }
    default:
@@ -229,7 +237,9 @@ sgd12_check_format_support(D3D12DDI_HDEVICE handle, DXGI_FORMAT format, UINT *ca
       supported = true;
       *caps |= D3D11_1DDI_FORMAT_SUPPORT_BUFFER;
    }
-   if (FormatTranslateSupported(screen, format, false, PIPE_TEXTURE_2D, 0, PIPE_BIND_SHADER_IMAGE) != PIPE_FORMAT_NONE) {
+   /* The extended-range display format never has typed unordered access. */
+   if (format != DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM &&
+       FormatTranslateSupported(screen, format, false, PIPE_TEXTURE_2D, 0, PIPE_BIND_SHADER_IMAGE) != PIPE_FORMAT_NONE) {
       supported = true;
       *caps |= D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES;
    }
@@ -239,6 +249,11 @@ sgd12_check_format_support(D3D12DDI_HDEVICE handle, DXGI_FORMAT format, UINT *ca
    }
    if (FormatTranslateSupported(screen, format, true, PIPE_TEXTURE_2D, 0, PIPE_BIND_DEPTH_STENCIL) != PIPE_FORMAT_NONE)
       supported = true;
+   if (FormatTranslateSupported(screen, format, false, PIPE_TEXTURE_2D, 4, PIPE_BIND_RENDER_TARGET) != PIPE_FORMAT_NONE ||
+       FormatTranslateSupported(screen, format, true, PIPE_TEXTURE_2D, 4, PIPE_BIND_DEPTH_STENCIL) != PIPE_FORMAT_NONE)
+      *caps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
+   if (FormatTranslateSupported(screen, format, false, PIPE_TEXTURE_2D, 4, PIPE_BIND_SAMPLER_VIEW) != PIPE_FORMAT_NONE)
+      *caps |= D3D10_DDI_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
    if (!supported)
       *caps = D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED;
 }
@@ -247,11 +262,20 @@ static VOID APIENTRY
 sgd12_check_multisample_quality_levels(D3D12DDI_HDEVICE handle, DXGI_FORMAT format, UINT samples,
                                        D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAGS flags, UINT *levels)
 {
-   (void)handle;
-   (void)format;
-   (void)flags;
-   /* TODO: multisampled resources; only single-sample rendering is offered */
-   *levels = samples == 1 ? 1 : 0;
+   struct pipe_screen *screen = sgd12_device_from(handle)->screen;
+
+   *levels = 0;
+   if (samples == 1) {
+      *levels = 1;
+      return;
+   }
+   /* Tiled resources are not offered, so none of them is multisampled either. */
+   if (!samples || (flags & D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAG_TILED_RESOURCE))
+      return;
+   const bool depth = util_format_is_depth_or_stencil(FormatTranslate(format, true));
+   if (FormatTranslateSupported(screen, format, depth, PIPE_TEXTURE_2D, samples,
+                                depth ? PIPE_BIND_DEPTH_STENCIL : PIPE_BIND_RENDER_TARGET) != PIPE_FORMAT_NONE)
+      *levels = 1;
 }
 
 static VOID APIENTRY
