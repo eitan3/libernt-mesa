@@ -388,6 +388,16 @@ FormatTranslateSupported(struct pipe_screen *screen,
                                    sample_count, sample_count, bind))
       return format;
 
+   if (!depth && (bind & PIPE_BIND_SHADER_IMAGE)) {
+      format = FormatTranslate(Format, depth);
+      if (format != PIPE_FORMAT_NONE && util_format_is_srgb(format)) {
+         format = util_format_linear(format);
+         if (screen->is_format_supported(screen, format, target,
+                                         sample_count, sample_count, bind))
+            return format;
+      }
+   }
+
    if (!depth) {
       for (unsigned i = 0; i < 2; ++i) {
          format = FormatTypelessStorage(Format, i);

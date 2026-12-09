@@ -928,7 +928,7 @@ wgl_softgpu_create_shared_texture(struct pipe_screen *screen,
       .destroy_priv = holder,
    };
    struct winsys_handle whandle = {};
-   whandle.type = WINSYS_HANDLE_TYPE_SHARED;
+   whandle.type = GDI_SW_HANDLE_TYPE_EXTERNAL_BUFFER;
    whandle.handle = &ext;
    whandle.stride = stride;
 

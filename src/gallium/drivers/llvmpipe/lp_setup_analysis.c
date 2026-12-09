@@ -370,6 +370,7 @@ lp_setup_analyse_triangles(struct lp_setup_context *setup,
 
          lp_rect_cw(setup, v0, v1, v2, true);
       }
+      lp_setup_count_rect_primitives(setup, nr / 3);
       return true;
    }
 
@@ -391,6 +392,7 @@ lp_setup_analyse_triangles(struct lp_setup_context *setup,
                     get_vert(vb, nr-3, stride)) &&
        check_elts24(setup, vb, stride))
    {
+      lp_setup_count_rect_primitives(setup, nr / 3);
       return true;
    }
 

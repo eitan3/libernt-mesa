@@ -171,6 +171,8 @@ ResolveRasterizerVariant(Device *pDevice)
       discard = !last->writes_position;
       clips = last->clip_distances;
    }
+   if (last && last->no_rasterized_stream)
+      discard = true;
 
    if (pDevice->bound_rasterizer) {
       handle = pDevice->bound_rasterizer->handle;

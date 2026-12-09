@@ -272,6 +272,10 @@ lp_rect_cw(struct lp_setup_context *setup,
            bool frontfacing);
 
 void
+lp_setup_count_rect_primitives(struct lp_setup_context *setup,
+                               unsigned count);
+
+void
 lp_setup_triangle_ccw(struct lp_setup_context *setup,
                       const float (*v0)[4],
                       const float (*v1)[4],

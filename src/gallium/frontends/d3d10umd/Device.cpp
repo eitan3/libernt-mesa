@@ -214,7 +214,8 @@ GeometryShaderWithStreamOutputIsD3D10Compatible(
       return false;
 
    if (pCreateData->NumStrides > PIPE_MAX_SO_BUFFERS ||
-       pCreateData->RasterizedStream != 0)
+       (pCreateData->RasterizedStream != 0 &&
+        pCreateData->RasterizedStream != D3D11_SO_NO_RASTERIZED_STREAM))
       return false;
 
    for (UINT i = 0; i < pCreateData->NumEntries; ++i) {
@@ -1434,6 +1435,8 @@ CreateGeometryShaderWithStreamOutput11(
                                                pCreateData->BufferStridesInBytes,
                                                pCreateData->NumStrides,
                                                hShader, hRTShader, pSignatures);
+   CastShader(hShader)->no_rasterized_stream =
+      pCreateData->RasterizedStream == D3D11_SO_NO_RASTERIZED_STREAM;
    free(entries);
 }
 #endif

@@ -234,7 +234,12 @@ gdi_sw_displaytarget_from_handle(struct sw_winsys *winsys,
    if (!templet || !whandle || !whandle->handle)
       return NULL;
 
+   /* TODO: import a D3DKMT share handle (WINSYS_HANDLE_TYPE_SHARED) through D3DKMTOpenResource; it is refused for now */
+   if (whandle->type != GDI_SW_HANDLE_TYPE_EXTERNAL_BUFFER)
+      return NULL;
+
    ext = (const struct gdi_sw_external_buffer *)whandle->handle;
+   assert(ext->magic == GDI_SW_EXTERNAL_BUFFER_MAGIC);
    if (ext->magic != GDI_SW_EXTERNAL_BUFFER_MAGIC || !ext->data || !ext->stride)
       return NULL;
 

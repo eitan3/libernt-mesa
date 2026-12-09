@@ -921,8 +921,9 @@ lp_elf_link(const struct lp_elf_parsed *elf,
       const struct lp_elf_section_view *sv = &elf->sections[i];
       if (!lp_elf_section_is_included(sv))
          continue;
+      /* Unreferenced mutable globals stay out; a reference to one fails below */
       if (sv->flags & LP_SHF_WRITE)
-         goto fail;
+         continue;
       size_t align = (size_t)sv->addralign;
       if (align < 16) align = 16;
       if (align > LP_SHCACHE_PAGE_SIZE) align = LP_SHCACHE_PAGE_SIZE;

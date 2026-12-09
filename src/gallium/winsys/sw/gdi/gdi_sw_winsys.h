@@ -7,6 +7,7 @@
 #include "frontend/sw_winsys.h"
 
 #define GDI_SW_EXTERNAL_BUFFER_MAGIC 0x47535745u
+#define GDI_SW_HANDLE_TYPE_EXTERNAL_BUFFER 0x47535748u
 
 struct gdi_sw_external_buffer
 {

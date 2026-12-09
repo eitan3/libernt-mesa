@@ -73,6 +73,7 @@ struct Shader
    bool output_resolved;
    bool position_checked;
    bool writes_position;
+   bool no_rasterized_stream;
    unsigned clip_distances;
    struct Shader_resource_map resources;
 };

@@ -31,6 +31,7 @@
 
 #include "util/u_math.h"
 #include "util/u_memory.h"
+#include "lp_context.h"
 #include "lp_perf.h"
 #include "lp_setup_context.h"
 #include "lp_rast.h"
@@ -454,6 +455,17 @@ lp_setup_bin_rectangle(struct lp_setup_context *setup,
 
 
 void
+lp_setup_count_rect_primitives(struct lp_setup_context *setup,
+                               unsigned count)
+{
+   struct llvmpipe_context *lp_context = llvmpipe_context(setup->pipe);
+
+   if (lp_context->active_statistics_queries)
+      lp_context->pipeline_statistics.c_primitives += count;
+}
+
+
+void
 lp_rect_cw(struct lp_setup_context *setup,
            const float (*v0)[4],
            const float (*v1)[4],
@@ -716,6 +728,7 @@ do_rect_ccw(struct lp_setup_context *setup,
        * lp_rect_cw to expect/operate on ccw rects.  Note that
        * function was previously misnamed.
        */
+      lp_setup_count_rect_primitives(setup, 2);
       lp_rect_cw(setup, rv0, rv2, rv1, front);
       return true;
    } else {
@@ -772,12 +785,15 @@ setup_rect_cw(struct lp_setup_context *setup,
        winding1 == WINDING_CW) {
       return do_rect_ccw(setup, v0, v2, v1, v3, v5, v4, !setup->ccw_is_frontface);
    } else if (winding0 == WINDING_CW) {
+      lp_setup_count_rect_primitives(setup, 1);
       setup->triangle(setup, v0, v1, v2);
       return true;
    } else if (winding1 == WINDING_CW) {
+      lp_setup_count_rect_primitives(setup, 1);
       setup->triangle(setup, v3, v4, v5);
       return true;
    } else {
+      lp_setup_count_rect_primitives(setup, 2);
       return true;
    }
 }
@@ -799,6 +815,7 @@ setup_rect_ccw(struct lp_setup_context *setup,
        winding1 == WINDING_CCW) {
       return do_rect_ccw(setup, v0, v1, v2, v3, v4, v5, setup->ccw_is_frontface);
    } else if (winding0 == WINDING_CCW) {
+      lp_setup_count_rect_primitives(setup, 1);
       setup->triangle(setup, v0, v1, v2);
       return true;
    } else if (winding1 == WINDING_CCW) {
@@ -806,6 +823,7 @@ setup_rect_ccw(struct lp_setup_context *setup,
       setup->triangle(setup, v3, v4, v5);
       return true;
    } else {
+      lp_setup_count_rect_primitives(setup, 2);
       return true;
    }
 }
@@ -853,6 +871,7 @@ setup_rect_both(struct lp_setup_context *setup,
    } else if (winding0 == WINDING_CW) {
       return do_rect_ccw(setup, v0, v2, v1, v3, v5, v4, !setup->ccw_is_frontface);
    } else {
+      lp_setup_count_rect_primitives(setup, 2);
       return true;
    }
 }
