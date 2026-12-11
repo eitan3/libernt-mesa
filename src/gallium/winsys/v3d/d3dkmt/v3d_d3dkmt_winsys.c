@@ -933,7 +933,7 @@ v3d_d3dkmt_register_device(VC4KMT_DEVICE *kmt)
 
    device->info = vc4kmt_info(device->kmt);
    if (!device->info || !device->info->v3d_ready ||
-       device->info->v3d_version != 71 ||
+       (device->info->v3d_version != 42 && device->info->v3d_version != 71) ||
        !(device->info->caps & VC4KMT_CAP_CL_SUBMIT))
       goto fail;
 
@@ -1207,6 +1207,8 @@ v3d_d3dkmt_create_shared_texture(struct pipe_screen *screen,
       return NULL;
    device = v3d_d3dkmt_device_lookup(v3d_screen(screen)->fd);
    if (!device)
+      return NULL;
+   if (scanout && !(device->info->caps & RPI5VC4_CAP_LINEAR_SCANOUT))
       return NULL;
 
    memset(&data, 0, sizeof(data));

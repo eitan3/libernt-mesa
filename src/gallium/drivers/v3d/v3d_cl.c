@@ -41,6 +41,43 @@ v3d_init_cl(struct v3d_job *job, struct v3d_cl *cl)
         cl->job = job;
 }
 
+/* V3D 4.2: a job's BCL, RCL and indirect state each start in their own pages of one BO. */
+static bool
+v3d_cl_use_arena(struct v3d_cl *cl, uint32_t space)
+{
+        struct v3d_job *job = cl->job;
+        struct v3d_device_info *devinfo = &job->v3d->screen->devinfo;
+        uint32_t page = devinfo->page_size;
+        uint32_t reserve = devinfo->cle_readahead + cl_packet_length(BRANCH);
+        unsigned i = cl == &job->bcl ? 0 : cl == &job->rcl ? 1 : 2;
+        const uint32_t start[] = { 0, page, 2 * page };
+        const uint32_t end[] = { page - reserve, 2 * page - reserve, 4 * page };
+
+        if (devinfo->ver != 42 || cl->bo || reserve >= page ||
+            space > end[i] - start[i])
+                return false;
+
+        if (!job->cl_arena) {
+                if (job->bcl.bo || job->rcl.bo || job->indirect.bo)
+                        return false;
+                struct v3d_bo *arena = v3d_bo_alloc(job->v3d->screen, 4 * page,
+                                                    "CL_arena");
+                if (!arena)
+                        return false;
+                v3d_bo_map_write(arena);
+                v3d_job_add_bo(job, arena);
+                job->cl_arena = arena;
+                cl->bo = arena;
+        } else {
+                cl->bo = v3d_bo_reference(job->cl_arena);
+        }
+        assert(cl->bo->map);
+        cl->base = cl->bo->map;
+        cl->next = (struct v3d_cl_out *)((char *)cl->base + start[i]);
+        cl->size = end[i];
+        return true;
+}
+
 uint32_t
 v3d_cl_ensure_space(struct v3d_cl *cl, uint32_t space, uint32_t alignment)
 {
@@ -53,6 +90,9 @@ v3d_cl_ensure_space(struct v3d_cl *cl, uint32_t space, uint32_t alignment)
                 cl->next = cl->base + offset;
                 return offset;
         }
+        if (v3d_cl_use_arena(cl, space))
+                return v3d_cl_ensure_space(cl, space, alignment);
+
         struct v3d_device_info *devinfo = &cl->job->v3d->screen->devinfo;
 
         /* If we are growing, double the BO allocation size to reduce the
@@ -86,6 +126,8 @@ v3d_cl_ensure_space_with_branch(struct v3d_cl *cl, uint32_t space)
         if (cl->job->out_of_memory)
                 return false;
         if (cl_offset(cl) + space <= cl->size)
+                return true;
+        if (v3d_cl_use_arena(cl, space))
                 return true;
 
         /* The last V3D_CLE_READAHEAD bytes of the buffer are unusable, so we

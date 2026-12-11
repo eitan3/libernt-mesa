@@ -53,7 +53,7 @@ v3dX(start_binning)(struct v3d_context *v3d, struct v3d_job *job)
         if (!v3d_cl_ensure_space_with_branch(&job->bcl, 256 /* XXX */))
                 return;
 
-        job->submit.bcl_start = job->bcl.bo->offset;
+        job->submit.bcl_start = job->bcl.bo->offset + cl_offset(&job->bcl);
         v3d_job_add_bo(job, job->bcl.bo);
 
         /* This must go before the binning mode configuration. It is

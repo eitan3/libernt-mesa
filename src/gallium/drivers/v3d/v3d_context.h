@@ -378,6 +378,7 @@ struct v3d_job {
         struct v3d_cl bcl;
         struct v3d_cl rcl;
         struct v3d_cl indirect;
+        struct v3d_bo *cl_arena;
         struct v3d_bo *tile_alloc;
         struct v3d_bo *tile_state;
 

@@ -717,7 +717,7 @@ v3dX(emit_rcl)(struct v3d_job *job)
         }
         if (!v3d_cl_ensure_space_with_branch(&job->rcl, 200 + cl_supertile_coordinates_size))
                 return;
-        job->submit.rcl_start = job->rcl.bo->offset;
+        job->submit.rcl_start = job->rcl.bo->offset + cl_offset(&job->rcl);
         v3d_job_add_bo(job, job->rcl.bo);
 
         /* Common config must be the first TILE_RENDERING_MODE_CFG
