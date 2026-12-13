@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT Team
  */
 
+#include <assert.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -74,6 +75,8 @@ struct softgpu_d3d_winsys
 {
    struct sw_winsys base;
    struct pipe_screen *outer_screen;
+   struct pipe_screen *inner_screen;
+   void (*inner_destroy)(struct pipe_screen *screen);
    bool has_kmt;
    bool is_llvmpipe;
    bool present_flushed;
@@ -563,6 +566,23 @@ d3d10_rotate_resource_identities(struct pipe_context *pipe,
                                  void *const *runtime_resources,
                                  unsigned count);
 
+static void
+softgpu_screen_destroy(struct pipe_screen *screen)
+{
+   struct softgpu_d3d_winsys *ws;
+
+   mtx_lock(&g_registry_lock);
+   for (ws = g_registry_head; ws != NULL; ws = ws->next) {
+      if (ws->inner_screen == screen)
+         break;
+   }
+   mtx_unlock(&g_registry_lock);
+   assert(ws != NULL);
+
+   ws->inner_destroy(screen);
+   softgpu_sw_destroy(&ws->base);
+}
+
 struct pipe_screen *
 d3d10_create_screen(void *adapter, void *device, const void *callbacks)
 {
@@ -620,6 +640,10 @@ d3d10_create_screen(void *adapter, void *device, const void *callbacks)
       softgpu_sw_destroy(&ws->base);
       return NULL;
    }
+
+   ws->inner_screen = screen;
+   ws->inner_destroy = screen->destroy;
+   screen->destroy = softgpu_screen_destroy;
 
    wrapped = debug_screen_wrap(screen);
    ws->outer_screen = wrapped;
